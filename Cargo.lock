@@ -3012,6 +3012,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "rayon",
 ]
 
 [[package]]

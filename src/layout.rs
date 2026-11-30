@@ -1,3 +1,5 @@
+use rayon::prelude::*;
+
 use crate::PromoterGraph;
 
 mod quadtree;
@@ -13,8 +15,8 @@ const ADAPTIVE_MEAN_SPEED: f64 = 5.0;
 const STEP_TOLERANCE: f64 = 0.3;
 const TIMESTEP_GROWTH: f64 = 1.2;
 const SEED: u64 = 0x4855_4262_6C65;
-/// Fewest bodies worth a thread of their own. Smaller graphs run on the calling thread.
-const BODIES_PER_THREAD: usize = 512;
+/// Bodies per rayon task, small enough to balance load across cores.
+const BODIES_PER_TASK: usize = 256;
 
 /// A position in world units. One unit is one logical pixel at zoom 1.
 ///
@@ -474,32 +476,24 @@ impl Layout {
     }
 
     /// Adds Barnes–Hut repulsion. Bodies are independent given the tree, so chunks of them
-    /// run on separate threads without changing the result.
+    /// run on rayon's pool without changing the result.
     fn repel(&mut self) {
         let tree = QuadTree::build(&mut self.positions, &mut self.random);
         let overlap = 1.0 - self.physics.avoid_overlap.clamp(0.0, 1.0);
         let constant = self.physics.gravitational_constant;
         let (positions, radii) = (&self.positions, &self.radii);
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let chunk = positions.len().div_ceil(threads).max(BODIES_PER_THREAD);
-        let repel_chunk = |first: usize, forces: &mut [Point]| {
-            let mut stack = Vec::new();
-            for (body, force) in (first..).zip(forces) {
-                let push =
-                    tree.repulsion(body, positions, radii[body], overlap, constant, &mut stack);
-                force.x += push.x;
-                force.y += push.y;
-            }
-        };
-        if positions.len() <= chunk {
-            repel_chunk(0, &mut self.forces);
-            return;
-        }
-        std::thread::scope(|scope| {
-            for (index, forces) in self.forces.chunks_mut(chunk).enumerate() {
-                scope.spawn(move || repel_chunk(index * chunk, forces));
-            }
-        });
+        self.forces
+            .par_chunks_mut(BODIES_PER_TASK)
+            .enumerate()
+            .for_each(|(index, forces)| {
+                let mut stack = Vec::new();
+                for (body, force) in (index * BODIES_PER_TASK..).zip(forces) {
+                    let push =
+                        tree.repulsion(body, positions, radii[body], overlap, constant, &mut stack);
+                    force.x += push.x;
+                    force.y += push.y;
+                }
+            });
     }
 
     fn pull_along_springs(&mut self) {

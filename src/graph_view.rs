@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -45,6 +45,8 @@ const LINES_PER_NOTCH: f64 = 3.0;
 #[cfg(target_os = "macos")]
 const LINES_PER_NOTCH: f64 = 1.0;
 const STABILIZATION_BATCH: usize = 50;
+/// The interval between live physics steps, one 60 Hz frame.
+const FRAME: Duration = Duration::from_millis(16);
 /// vis-network runs a second tick in a frame when the first took under 40 % of the frame.
 const SECOND_TICK_BUDGET: Duration = Duration::from_micros(6_600);
 
@@ -97,7 +99,11 @@ impl Drawing {
 /// The interactive canvas of one promoter graph.
 pub(crate) struct GraphView {
     drawing: Option<Rc<Drawing>>,
-    layout: Option<Layout>,
+    /// Shared with the background simulation once stabilization ends.
+    layout: Option<Arc<Mutex<Layout>>>,
+    /// The promoter positions last read from the layout, for painting and hit testing.
+    positions: Vec<WorldPoint>,
+    simulating: bool,
     physics: Physics,
     physics_live: bool,
     progress: Option<f64>,
@@ -111,6 +117,7 @@ pub(crate) struct GraphView {
     pointer: Point<Pixels>,
     tooltip_timer: Option<Task<()>>,
     stabilization: Option<Task<()>>,
+    simulation: Option<Task<()>>,
 }
 
 impl GraphView {
@@ -118,6 +125,8 @@ impl GraphView {
         GraphView {
             drawing: None,
             layout: None,
+            positions: Vec::new(),
+            simulating: false,
             physics: Physics::PROMOTER_DEFAULTS,
             physics_live: false,
             progress: None,
@@ -131,6 +140,7 @@ impl GraphView {
             pointer: Point::default(),
             tooltip_timer: None,
             stabilization: None,
+            simulation: None,
         }
     }
 
@@ -144,6 +154,9 @@ impl GraphView {
         let mut layout = Layout::new(&graph, physics);
         self.drawing = Some(Rc::new(Drawing::new(graph)));
         self.layout = None;
+        self.positions.clear();
+        self.simulation = None;
+        self.simulating = false;
         self.physics = physics;
         self.physics_live = false;
         self.progress = Some(0.0);
@@ -170,7 +183,8 @@ impl GraphView {
             }
             this.update(cx, |view, cx| {
                 layout.set_physics(view.physics);
-                view.layout = Some(layout);
+                view.positions = layout.positions().to_vec();
+                view.layout = Some(Arc::new(Mutex::new(layout)));
                 view.progress = None;
                 view.fit_pending = true;
                 cx.notify();
@@ -192,8 +206,9 @@ impl GraphView {
     /// Turns live physics on or off. Turning it on wakes the simulation.
     pub(crate) fn set_live(&mut self, live: bool, cx: &mut Context<Self>) {
         self.physics_live = live && self.layout.is_some();
-        if let (true, Some(layout)) = (self.physics_live, self.layout.as_mut()) {
-            layout.restart();
+        if self.physics_live {
+            self.with_layout(Layout::restart);
+            self.simulate(cx);
         }
         cx.notify();
     }
@@ -201,9 +216,10 @@ impl GraphView {
     /// Applies new physics and turns live physics on, so the change shows.
     pub(crate) fn set_physics(&mut self, physics: Physics, cx: &mut Context<Self>) {
         self.physics = physics;
-        if let Some(layout) = self.layout.as_mut() {
-            layout.set_physics(physics);
+        if self.layout.is_some() {
+            self.with_layout(|layout| layout.set_physics(physics));
             self.physics_live = true;
+            self.simulate(cx);
         }
         cx.notify();
     }
@@ -213,19 +229,50 @@ impl GraphView {
         cx.notify();
     }
 
-    fn advance_physics(&mut self, window: &mut Window) {
-        if !self.physics_live {
-            return;
+    fn with_layout(&self, change: impl FnOnce(&mut Layout)) {
+        if let Some(layout) = &self.layout {
+            change(&mut layout.lock().unwrap_or_else(PoisonError::into_inner));
         }
-        let Some(layout) = self.layout.as_mut().filter(|layout| !layout.is_stable()) else {
+    }
+
+    /// Steps live physics on the background executor until the layout is stable or physics
+    /// turns off, and repaints after each step. The UI thread only paints.
+    fn simulate(&mut self, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
             return;
         };
-        let started = Instant::now();
-        layout.tick();
-        if started.elapsed() < SECOND_TICK_BUDGET {
-            layout.tick();
+        if self.simulating || !self.physics_live {
+            return;
         }
-        window.request_animation_frame();
+        self.simulating = true;
+        self.simulation = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let stepping = layout.clone();
+                let (positions, stable) = cx
+                    .background_spawn(async move {
+                        let mut layout = stepping.lock().unwrap_or_else(PoisonError::into_inner);
+                        let started = Instant::now();
+                        layout.tick();
+                        if started.elapsed() < SECOND_TICK_BUDGET {
+                            layout.tick();
+                        }
+                        (layout.positions().to_vec(), layout.is_stable())
+                    })
+                    .await;
+                let live = this
+                    .update(cx, |view, cx| {
+                        view.positions = positions;
+                        cx.notify();
+                        view.physics_live
+                    })
+                    .unwrap_or(false);
+                if stable || !live {
+                    this.update(cx, |view, _| view.simulating = false).ok();
+                    break;
+                }
+                cx.background_executor().timer(FRAME).await;
+            }
+        }));
     }
 
     fn apply_pending_fit(&mut self, window: &mut Window) {
@@ -237,7 +284,7 @@ impl GraphView {
             window.request_animation_frame();
             return;
         }
-        let (Some(drawing), Some(layout)) = (&self.drawing, &self.layout) else {
+        let Some(drawing) = &self.drawing else {
             return;
         };
         let mut min = WorldPoint {
@@ -248,7 +295,7 @@ impl GraphView {
             x: f64::NEG_INFINITY,
             y: f64::NEG_INFINITY,
         };
-        for (promoter, at) in drawing.graph.promoters.iter().zip(layout.positions()) {
+        for (promoter, at) in drawing.graph.promoters.iter().zip(&self.positions) {
             min.x = min.x.min(at.x - promoter.radius);
             min.y = min.y.min(at.y - promoter.radius);
             max.x = max.x.max(at.x + promoter.radius);
@@ -265,8 +312,8 @@ impl GraphView {
         if !viewport.contains(&position) {
             return None;
         }
-        let (drawing, layout) = (self.drawing.as_ref()?, self.layout.as_ref()?);
-        let positions = layout.positions();
+        let drawing = self.drawing.as_ref()?;
+        let positions = &self.positions;
         let world = self.camera.to_world(position, viewport);
         let slop = HIT_SLOP_PX / self.camera.zoom;
         let promoter = drawing
@@ -300,9 +347,9 @@ impl GraphView {
         if !viewport.contains(&event.position) {
             return;
         }
-        let grabbed = match (self.target_at(event.position), self.layout.as_ref()) {
-            (Some(Target::Promoter(promoter)), Some(layout)) => {
-                let at = layout.positions()[promoter];
+        let grabbed = match self.target_at(event.position) {
+            Some(Target::Promoter(promoter)) => {
+                let at = self.positions[promoter];
                 let pointer = self.camera.to_world(event.position, viewport);
                 Some((
                     promoter,
@@ -346,9 +393,10 @@ impl GraphView {
                     x: pointer.x + grip.x,
                     y: pointer.y + grip.y,
                 };
-                if let Some(layout) = self.layout.as_mut() {
-                    layout.drag(*promoter, to);
-                }
+                let promoter = *promoter;
+                self.positions[promoter] = to;
+                self.with_layout(|layout| layout.drag(promoter, to));
+                self.simulate(cx);
             }
             None => return,
         }
@@ -358,9 +406,8 @@ impl GraphView {
     fn lift(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         match self.gesture.take() {
             Some(Gesture::Move { .. }) => {
-                if let Some(layout) = self.layout.as_mut() {
-                    layout.release();
-                }
+                self.with_layout(Layout::release);
+                self.simulate(cx);
             }
             Some(Gesture::Pan { start, last }) => {
                 let moved = last - start;
@@ -422,10 +469,11 @@ impl GraphView {
     }
 
     fn frame(&self) -> Option<Frame> {
-        let (drawing, layout) = (self.drawing.as_ref()?, self.layout.as_ref()?);
+        let drawing = self.drawing.as_ref()?;
+        self.layout.as_ref()?;
         Some(Frame {
             drawing: drawing.clone(),
-            positions: layout.positions().to_vec(),
+            positions: self.positions.clone(),
             camera: self.camera,
             selected: self.selected,
         })
@@ -472,7 +520,6 @@ impl GraphView {
 
 impl Render for GraphView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.advance_physics(window);
         self.apply_pending_fit(window);
         let viewport = self.viewport.clone();
         let frame = self.frame();
@@ -804,6 +851,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn live_physics_moves_promoters_without_rendering(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(GraphView::new);
+        view.update(cx, |view, cx| {
+            view.show(two_promoters(), Physics::PROMOTER_DEFAULTS, cx)
+        });
+        cx.run_until_parked();
+        let partner = view.update(cx, |view, cx| {
+            view.set_live(true, cx);
+            let far = WorldPoint { x: 2000.0, y: 0.0 };
+            view.with_layout(|layout| layout.drag(0, far));
+            view.with_layout(Layout::release);
+            view.simulate(cx);
+            view.positions[1]
+        });
+        for _ in 0..50 {
+            cx.executor().advance_clock(FRAME);
+            cx.run_until_parked();
+        }
+        let moved = view.read_with(cx, |view, _| view.positions[1]);
+        assert!(moved.x > partner.x + 50.0, "{partner:?} -> {moved:?}");
+    }
+
+    #[gpui::test]
     fn the_tooltip_returns_after_a_zoom_under_a_still_pointer(cx: &mut gpui::TestAppContext) {
         let view = cx.new(GraphView::new);
         view.update(cx, |view, cx| {
@@ -813,9 +883,7 @@ mod tests {
         let at = view.update(cx, |view, cx| {
             let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
             view.viewport.set(viewport);
-            let at = view
-                .camera
-                .to_screen(view.layout.as_ref().unwrap().positions()[0], viewport);
+            let at = view.camera.to_screen(view.positions[0], viewport);
             view.pointer = at;
             view.hover(at, cx);
             at

@@ -328,6 +328,8 @@ impl GraphView {
             return None;
         }
         let drawing = self.drawing.as_ref()?;
+        // Positions arrive only when stabilization ends.
+        self.layout.as_ref()?;
         let positions = &self.positions;
         let world = self.camera.to_world(position, viewport);
         let slop = HIT_SLOP_PX / self.camera.zoom;
@@ -888,6 +890,18 @@ mod tests {
         }
         let moved = view.read_with(cx, |view, _| view.positions[1]);
         assert!(moved.x > partner.x + 50.0, "{partner:?} -> {moved:?}");
+    }
+
+    #[gpui::test]
+    fn hovering_during_layout_finds_nothing(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(GraphView::new);
+        let target = view.update(cx, |view, cx| {
+            view.show(two_promoters(), Physics::PROMOTER_DEFAULTS, cx);
+            let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+            view.viewport.set(viewport);
+            view.target_at(viewport.center())
+        });
+        assert_eq!(target, None);
     }
 
     #[gpui::test]

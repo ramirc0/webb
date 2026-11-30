@@ -605,18 +605,26 @@ impl Frame {
                 .iter()
                 .map(|at| self.camera.to_screen(*at, viewport))
                 .collect();
-            self.paint_contacts(&screen, window);
+            self.paint_contacts(&screen, viewport, window);
             self.paint_promoters(&screen, viewport, window);
             self.paint_labels(&screen, viewport, window, cx);
         });
     }
 
     /// Strokes contacts in one path per color, then the selected promoter's contacts on top.
-    fn paint_contacts(&self, screen: &[Point<Pixels>], window: &mut Window) {
+    fn paint_contacts(
+        &self,
+        screen: &[Point<Pixels>],
+        viewport: Bounds<Pixels>,
+        window: &mut Window,
+    ) {
         let graph = &self.drawing.graph;
         let colored = graph.contacts.iter().zip(&self.drawing.contact_colors);
         let mut paths: BTreeMap<(bool, u32), PathBuilder> = BTreeMap::new();
         for (contact, color) in colored {
+            if !may_cross(screen[contact.a], screen[contact.b], viewport) {
+                continue;
+            }
             let selected = self
                 .selected
                 .is_some_and(|promoter| promoter == contact.a || promoter == contact.b);
@@ -793,6 +801,15 @@ fn label_font_px(zoom: f64) -> Option<f64> {
     (on_screen >= LABEL_HIDDEN_BELOW_PX).then(|| snapped.min(LABEL_MAX_PX))
 }
 
+/// Whether a segment's bounding box meets the viewport. Contacts outside it are not
+/// tessellated, which matters when zoomed in and most of them are off screen.
+fn may_cross(start: Point<Pixels>, end: Point<Pixels>, viewport: Bounds<Pixels>) -> bool {
+    start.x.max(end.x) >= viewport.left()
+        && start.x.min(end.x) <= viewport.right()
+        && start.y.max(end.y) >= viewport.top()
+        && start.y.min(end.y) <= viewport.bottom()
+}
+
 /// Screen width of a contact: 1 world unit, or 2 when selected, with a floor in pixels.
 fn contact_width_px(selected: bool, zoom: f64) -> f64 {
     if selected {
@@ -844,6 +861,16 @@ fn segment_distance(point: WorldPoint, start: WorldPoint, end: WorldPoint) -> f6
 mod tests {
     use super::*;
     use hubble::GeneTable;
+
+    #[test]
+    fn contacts_off_screen_are_skipped() {
+        let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(100.0)));
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        assert!(!may_cross(at(200.0, 10.0), at(300.0, 90.0), viewport));
+        assert!(!may_cross(at(-50.0, -5.0), at(150.0, -1.0), viewport));
+        assert!(may_cross(at(-50.0, 50.0), at(150.0, 50.0), viewport));
+        assert!(may_cross(at(10.0, 10.0), at(20.0, 20.0), viewport));
+    }
 
     #[test]
     fn nearby_zooms_share_a_label_size() {

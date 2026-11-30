@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement, PathPromptOptions, Render,
-    SharedString, Styled, Subscription, Task, Window, div, px, rgb, rgba,
+    AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    PathPromptOptions, Render, SharedString, Styled, Subscription, Task, Window, div, px, rgb,
+    rgba,
 };
 use gpui_component::button::Button;
 use gpui_component::progress::Progress;
@@ -103,6 +104,7 @@ pub(crate) struct Viewer {
     graph_view: Entity<GraphView>,
     opening: Option<Task<()>>,
     loading: Option<Task<()>>,
+    folder_prompt_pending: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -133,6 +135,14 @@ impl Viewer {
             cx.subscribe_in(&cell_lines, window, Self::pick_cell_line),
             cx.subscribe_in(&chromosomes, window, Self::pick_chromosome),
             cx.observe(&graph_view, |_, _, cx| cx.notify()),
+            // A picker opened before the window is active gets no parent, and the portal
+            // shows it away from hubble. So the startup prompt waits for activation.
+            cx.observe_window_activation(window, |viewer, window, cx| {
+                if viewer.folder_prompt_pending && window.is_window_active() {
+                    viewer.folder_prompt_pending = false;
+                    viewer.choose_folder(window, cx);
+                }
+            }),
         ];
         for (index, slider) in sliders.iter().enumerate() {
             subscriptions.push(
@@ -157,11 +167,15 @@ impl Viewer {
             graph_view,
             opening: None,
             loading: None,
+            folder_prompt_pending: false,
             _subscriptions: subscriptions,
         };
         match folder {
             Some(folder) => viewer.open(folder, window, cx),
-            None => viewer.choose_folder(window, cx),
+            None => {
+                viewer.message = Some("Choose a data folder to begin.".into());
+                viewer.folder_prompt_pending = true;
+            }
         }
         viewer
     }
@@ -370,16 +384,24 @@ impl Viewer {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                Select::new(&self.cell_lines)
-                    .placeholder("Cell line")
-                    .small()
-                    .w(px(150.0)),
+                div()
+                    .debug_selector(|| "cell-line-picker".into())
+                    .w(px(150.0))
+                    .child(
+                        Select::new(&self.cell_lines)
+                            .placeholder("Cell line")
+                            .small(),
+                    ),
             )
             .child(
-                Select::new(&self.chromosomes)
-                    .placeholder("Chromosome")
-                    .small()
-                    .w(px(110.0)),
+                div()
+                    .debug_selector(|| "chromosome-picker".into())
+                    .w(px(110.0))
+                    .child(
+                        Select::new(&self.chromosomes)
+                            .placeholder("Chromosome")
+                            .small(),
+                    ),
             )
             .children(self.graph.as_ref().map(|graph| {
                 div()
@@ -549,5 +571,42 @@ impl Render for Viewer {
                     )
                     .child(self.physics_panel(cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::VisualTestContext;
+
+    fn open_viewer(
+        folder: Option<PathBuf>,
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<Viewer>, &mut VisualTestContext) {
+        cx.update(gpui_component::init);
+        cx.add_window_view(|window, cx| Viewer::new(folder, window, cx))
+    }
+
+    #[gpui::test]
+    fn pickers_keep_their_widths_at_the_left(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = open_viewer(Some(PathBuf::from("/nonexistent")), cx);
+        cx.run_until_parked();
+        let cell_lines = cx
+            .debug_bounds("cell-line-picker")
+            .expect("the cell line picker renders");
+        let chromosomes = cx
+            .debug_bounds("chromosome-picker")
+            .expect("the chromosome picker renders");
+        assert_eq!(cell_lines.size.width, px(150.0));
+        assert_eq!(chromosomes.size.width, px(110.0));
+        assert!(chromosomes.origin.x < cell_lines.right() + px(40.0));
+    }
+
+    #[gpui::test]
+    fn starting_without_a_folder_asks_for_one(cx: &mut gpui::TestAppContext) {
+        let (viewer, cx) = open_viewer(None, cx);
+        cx.run_until_parked();
+        let message = viewer.read_with(cx, |viewer, _| viewer.message.clone());
+        assert_eq!(message.as_deref(), Some("Choose a data folder to begin."));
     }
 }

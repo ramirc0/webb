@@ -105,6 +105,7 @@ pub(crate) struct Viewer {
     opening: Option<Task<()>>,
     loading: Option<Task<()>>,
     folder_prompt_pending: bool,
+    folder_picker_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -168,6 +169,7 @@ impl Viewer {
             opening: None,
             loading: None,
             folder_prompt_pending: false,
+            folder_picker_open: false,
             _subscriptions: subscriptions,
         };
         match folder {
@@ -181,6 +183,10 @@ impl Viewer {
     }
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_picker_open {
+            return;
+        }
+        self.folder_picker_open = true;
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -188,7 +194,10 @@ impl Viewer {
             prompt: Some("Open data folder".into()),
         });
         self.opening = Some(cx.spawn_in(window, async move |this, cx| {
-            let folder = match chosen.await {
+            let chosen = chosen.await;
+            this.update(cx, |viewer, _| viewer.folder_picker_open = false)
+                .ok();
+            let folder = match chosen {
                 Ok(Ok(Some(mut folders))) => folders.pop(),
                 Ok(Err(error)) => {
                     this.update(cx, |viewer, cx| viewer.fail(error.to_string(), cx))
@@ -396,7 +405,7 @@ impl Viewer {
             .child(
                 div()
                     .debug_selector(|| "chromosome-picker".into())
-                    .w(px(110.0))
+                    .w(px(130.0))
                     .child(
                         Select::new(&self.chromosomes)
                             .placeholder("Chromosome")
@@ -587,6 +596,8 @@ mod tests {
         cx.add_window_view(|window, cx| Viewer::new(folder, window, cx))
     }
 
+    // gpui records debug selectors only in debug builds.
+    #[cfg(debug_assertions)]
     #[gpui::test]
     fn pickers_keep_their_widths_at_the_left(cx: &mut gpui::TestAppContext) {
         let (_, cx) = open_viewer(Some(PathBuf::from("/nonexistent")), cx);
@@ -598,8 +609,20 @@ mod tests {
             .debug_bounds("chromosome-picker")
             .expect("the chromosome picker renders");
         assert_eq!(cell_lines.size.width, px(150.0));
-        assert_eq!(chromosomes.size.width, px(110.0));
+        assert_eq!(chromosomes.size.width, px(130.0));
         assert!(chromosomes.origin.x < cell_lines.right() + px(40.0));
+    }
+
+    #[gpui::test]
+    fn open_folder_shows_one_picker_at_a_time(cx: &mut gpui::TestAppContext) {
+        let (viewer, cx) = open_viewer(Some(PathBuf::from("/nonexistent")), cx);
+        cx.run_until_parked();
+        for _ in 0..2 {
+            viewer.update_in(cx, |viewer, window, cx| viewer.choose_folder(window, cx));
+        }
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        assert!(!cx.did_prompt_for_paths());
     }
 
     #[gpui::test]

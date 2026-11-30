@@ -48,19 +48,7 @@ fn main() {
             }
         })
         .detach();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1400.0), px(900.0)),
-                cx,
-            ))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("hubble".into()),
-                ..TitlebarOptions::default()
-            }),
-            ..WindowOptions::default()
-        };
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(window_options(cx), |window, cx| {
             let viewer = cx.new(|cx| Viewer::new(folder, window, cx));
             cx.new(|cx| Root::new(viewer, window, cx))
         });
@@ -84,6 +72,22 @@ fn apply_theme(cx: &mut App) {
     theme.mono_font_family = MONO_FONT.into();
 }
 
+fn window_options(cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1400.0), px(900.0)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("hubble".into()),
+            ..TitlebarOptions::default()
+        }),
+        app_id: Some("hubble".into()),
+        ..WindowOptions::default()
+    }
+}
+
 /// Binds Quit to Cmd-Q on macOS and Ctrl-Q elsewhere.
 ///
 /// `KeyBinding::new` cannot resolve `secondary-`, which depends on the host OS.
@@ -95,6 +99,12 @@ fn quit_binding(cx: &App) -> KeyBinding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn the_window_names_its_app(cx: &mut gpui::TestAppContext) {
+        let options = cx.update(|cx| window_options(cx));
+        assert_eq!(options.app_id.as_deref(), Some("hubble"));
+    }
 
     #[gpui::test]
     fn quit_binding_parses_the_secondary_modifier(cx: &mut gpui::TestAppContext) {

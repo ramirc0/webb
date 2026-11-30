@@ -29,6 +29,10 @@ const LABEL_SIZE: f64 = 14.0;
 const LABEL_HIDDEN_BELOW_PX: f64 = 4.0;
 const LABEL_MAX_PX: f64 = 30.0;
 const LABEL_GAP: f64 = 3.0;
+/// Label sizes snap to this step, so frames of a smooth zoom reuse gpui's shaped text.
+const LABEL_SIZE_STEP_PX: f64 = 0.5;
+/// Most labels drawn in one frame, as in Scoria. Beyond it, shaping dominates the frame.
+const MAX_LABELS: usize = 400;
 const HIT_SLOP_PX: f64 = 4.0;
 const CLICK_SLOP_PX: f32 = 3.0;
 const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
@@ -602,10 +606,10 @@ impl Frame {
         cx: &mut App,
     ) {
         let on_screen = LABEL_SIZE * self.camera.zoom;
-        if on_screen < LABEL_HIDDEN_BELOW_PX {
+        let Some(size) = label_font_px(self.camera.zoom) else {
             return;
-        }
-        let font_size = px(on_screen.min(LABEL_MAX_PX) as f32);
+        };
+        let font_size = px(size as f32);
         let line_height = font_size * 1.2;
         let color = Hsla {
             a: (on_screen - LABEL_HIDDEN_BELOW_PX).min(1.0) as f32,
@@ -613,7 +617,11 @@ impl Frame {
         };
         let label_font = font(UI_FONT);
         let promoters = &self.drawing.graph.promoters;
+        let mut drawn = 0;
         for ((promoter, center), text) in promoters.iter().zip(screen).zip(&self.drawing.labels) {
+            if drawn == MAX_LABELS {
+                break;
+            }
             let top = center.y + px(((promoter.radius + LABEL_GAP) * self.camera.zoom) as f32);
             let reach = font_size * 10.0;
             let visible = top < viewport.bottom()
@@ -636,6 +644,7 @@ impl Frame {
                 .shape_line(text.clone(), font_size, &[run], None);
             let origin = point(center.x - line.width / 2.0, top);
             let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+            drawn += 1;
         }
     }
 }
@@ -708,6 +717,13 @@ fn contact_card(graph: &PromoterGraph, index: usize, mono: SharedString) -> impl
         .child(end(&graph.promoters[contact.b]))
 }
 
+/// The label size on screen for a zoom, or `None` when labels are hidden.
+fn label_font_px(zoom: f64) -> Option<f64> {
+    let on_screen = LABEL_SIZE * zoom;
+    let snapped = (on_screen / LABEL_SIZE_STEP_PX).round() * LABEL_SIZE_STEP_PX;
+    (on_screen >= LABEL_HIDDEN_BELOW_PX).then(|| snapped.min(LABEL_MAX_PX))
+}
+
 /// Screen width of a contact: 1 world unit, or 2 when selected, with a floor in pixels.
 fn contact_width_px(selected: bool, zoom: f64) -> f64 {
     if selected {
@@ -759,6 +775,14 @@ fn segment_distance(point: WorldPoint, start: WorldPoint, end: WorldPoint) -> f6
 mod tests {
     use super::*;
     use hubble::GeneTable;
+
+    #[test]
+    fn nearby_zooms_share_a_label_size() {
+        // gpui caches shaped text by size, so a smooth zoom must not shape every frame anew.
+        assert_eq!(label_font_px(0.50), label_font_px(0.51));
+        assert_eq!(label_font_px(0.2), None);
+        assert_eq!(label_font_px(5.0), Some(LABEL_MAX_PX));
+    }
 
     #[test]
     fn selected_contacts_stay_visibly_thicker_when_zoomed_out() {

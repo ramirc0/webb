@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, Styled, Subscription, Task, Window, div, px, rgb,
-    rgba,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
+    Task, Window, div, px, rgb, rgba,
 };
 use gpui_component::button::Button;
 use gpui_component::progress::Progress;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, IndexPath, Sizable as _, h_flex, v_flex};
 use hubble::{Biotype, DataFolder, Physics, PromoterGraph, Rgb};
 
@@ -22,6 +23,8 @@ type Picker = SelectState<Vec<SharedString>>;
 /// One slider of the physics panel.
 struct Parameter {
     label: &'static str,
+    /// What the parameter does, shown in its (i) tooltip.
+    description: &'static str,
     minimum: f32,
     maximum: f32,
     step: f32,
@@ -35,6 +38,7 @@ struct Parameter {
 const PARAMETERS: [Parameter; 6] = [
     Parameter {
         label: "Gravitational constant",
+        description: "Repulsion between promoters. More negative values push them farther apart.",
         minimum: -100_000.0,
         maximum: 0.0,
         step: 500.0,
@@ -44,6 +48,7 @@ const PARAMETERS: [Parameter; 6] = [
     },
     Parameter {
         label: "Central gravity",
+        description: "A constant pull toward the center. Higher values keep separate clusters closer together.",
         minimum: 0.0,
         maximum: 10.0,
         step: 0.05,
@@ -53,6 +58,7 @@ const PARAMETERS: [Parameter; 6] = [
     },
     Parameter {
         label: "Spring length",
+        description: "Rest length of a contact. Longer springs spread connected promoters apart.",
         minimum: 0.0,
         maximum: 500.0,
         step: 5.0,
@@ -62,6 +68,7 @@ const PARAMETERS: [Parameter; 6] = [
     },
     Parameter {
         label: "Spring constant",
+        description: "Stiffness of a contact. Higher values pull connected promoters to the spring length harder.",
         minimum: 0.0,
         maximum: 1.2,
         step: 0.005,
@@ -71,6 +78,7 @@ const PARAMETERS: [Parameter; 6] = [
     },
     Parameter {
         label: "Damping",
+        description: "Share of velocity lost over time. Higher values settle sooner but move more sluggishly.",
         minimum: 0.0,
         maximum: 1.0,
         step: 0.01,
@@ -80,6 +88,7 @@ const PARAMETERS: [Parameter; 6] = [
     },
     Parameter {
         label: "Avoid overlap",
+        description: "From 0 to 1. Above 0, repulsion acts from a promoter's edge, so large promoters keep apart.",
         minimum: 0.0,
         maximum: 1.0,
         step: 0.01,
@@ -491,25 +500,41 @@ impl Viewer {
     fn physics_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let live = self.graph_view.read(cx).is_live();
-        let sliders = PARAMETERS
-            .iter()
-            .zip(&self.sliders)
-            .map(|(parameter, slider)| {
-                v_flex()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .text_sm()
-                            .child(parameter.label)
-                            .child(div().text_color(theme.muted_foreground).child(format!(
-                                "{:.*}",
-                                parameter.decimals,
-                                (parameter.value)(&self.physics)
-                            ))),
-                    )
-                    .child(Slider::new(slider))
-            });
+        let sliders =
+            PARAMETERS
+                .iter()
+                .zip(&self.sliders)
+                .enumerate()
+                .map(|(index, (parameter, slider))| {
+                    let description = parameter.description;
+                    let info = div()
+                        .id(("parameter-info", index))
+                        .size(px(14.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.muted_foreground)
+                        .text_color(theme.muted_foreground)
+                        .text_size(px(9.0))
+                        .child("i")
+                        .tooltip(move |window, cx| Tooltip::new(description).build(window, cx));
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .text_sm()
+                                .child(h_flex().gap_1p5().child(parameter.label).child(info))
+                                .child(div().text_color(theme.muted_foreground).child(format!(
+                                    "{:.*}",
+                                    parameter.decimals,
+                                    (parameter.value)(&self.physics)
+                                ))),
+                        )
+                        .child(Slider::new(slider))
+                });
         v_flex()
             .w(px(280.0))
             .h_full()

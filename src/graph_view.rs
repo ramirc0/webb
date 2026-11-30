@@ -262,6 +262,7 @@ impl GraphView {
         self.simulating = true;
         self.simulation = Some(cx.spawn(async move |this, cx| {
             loop {
+                let started = Instant::now();
                 let stepping = layout.clone();
                 let (positions, stable) = cx
                     .background_spawn(async move {
@@ -285,7 +286,9 @@ impl GraphView {
                     this.update(cx, |view, _| view.simulating = false).ok();
                     break;
                 }
-                cx.background_executor().timer(FRAME).await;
+                // Sleep only for what is left of the frame, so steps keep pace with the display.
+                let rest = FRAME.saturating_sub(started.elapsed());
+                cx.background_executor().timer(rest).await;
             }
         }));
     }

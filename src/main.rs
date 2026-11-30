@@ -12,8 +12,8 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext as _, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions,
-    actions, px, size,
+    App, AppContext as _, AssetSource, Bounds, KeyBinding, TitlebarOptions, WindowBounds,
+    WindowOptions, actions, px, size,
 };
 use gpui_component::{Root, Theme, ThemeMode};
 
@@ -39,27 +39,29 @@ actions!(
 
 fn main() {
     let folder = std::env::args_os().nth(1).map(PathBuf::from);
-    gpui_platform::application().run(move |cx: &mut App| {
-        gpui_component::init(cx);
-        apply_theme(cx);
-        cx.bind_keys([quit_binding(cx)]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+    gpui_platform::application()
+        .with_assets(icons())
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            apply_theme(cx);
+            cx.bind_keys([quit_binding(cx)]);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let opened = cx.open_window(window_options(cx), |window, cx| {
+                let viewer = cx.new(|cx| Viewer::new(folder, window, cx));
+                cx.new(|cx| Root::new(viewer, window, cx))
+            });
+            if let Err(error) = opened {
+                eprintln!("hubble: could not open a window: {error}");
                 cx.quit();
             }
-        })
-        .detach();
-        let opened = cx.open_window(window_options(cx), |window, cx| {
-            let viewer = cx.new(|cx| Viewer::new(folder, window, cx));
-            cx.new(|cx| Root::new(viewer, window, cx))
+            cx.activate(true);
         });
-        if let Err(error) = opened {
-            eprintln!("hubble: could not open a window: {error}");
-            cx.quit();
-        }
-        cx.activate(true);
-    });
 }
 
 /// Registers the bundled fonts and uses them in a dark theme, so text looks the same on every OS.
@@ -72,6 +74,11 @@ fn apply_theme(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.font_family = UI_FONT.into();
     theme.mono_font_family = MONO_FONT.into();
+}
+
+/// The SVG icons gpui-component draws, such as the dropdown chevrons.
+fn icons() -> impl AssetSource {
+    gpui_kit_assets::Assets
 }
 
 fn window_options(cx: &App) -> WindowOptions {
@@ -101,6 +108,12 @@ fn quit_binding(cx: &App) -> KeyBinding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_include_the_dropdown_chevron() {
+        let chevron = icons().load("icons/chevron-down.svg").unwrap_or(None);
+        assert!(chevron.is_some());
+    }
 
     #[gpui::test]
     fn the_window_names_its_app(cx: &mut gpui::TestAppContext) {

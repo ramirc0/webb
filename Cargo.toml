@@ -10,6 +10,7 @@ publish = false
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland", "x11"] }
 gpui-component = "=0.11.0"
+gpui-kit-assets = "=0.11.0"
 rayon = "1.12"
 
 [dev-dependencies]

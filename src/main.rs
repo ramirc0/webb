@@ -40,7 +40,7 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
         apply_theme(cx);
-        cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
+        cx.bind_keys([quit_binding(cx)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -82,4 +82,24 @@ fn apply_theme(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.font_family = UI_FONT.into();
     theme.mono_font_family = MONO_FONT.into();
+}
+
+/// Binds Quit to Cmd-Q on macOS and Ctrl-Q elsewhere.
+///
+/// `KeyBinding::new` cannot resolve `secondary-`, which depends on the host OS.
+fn quit_binding(cx: &App) -> KeyBinding {
+    KeyBinding::load("secondary-q", Box::new(Quit), None, false, None, cx)
+        .expect("secondary-q is a valid keystroke")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn quit_binding_parses_the_secondary_modifier(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            quit_binding(cx);
+        });
+    }
 }

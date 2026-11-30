@@ -22,6 +22,8 @@ const SELECTION_RING: u32 = 0xFF5C8A;
 const SELECTION_RING_PX: f32 = 2.0;
 const SELECTED_CONTACT_WIDTH: f64 = 2.0;
 const THINNEST_LINE_PX: f64 = 0.3;
+/// Keeps a selection visible when the fitted zoom shrinks every contact to the 0.3 px floor.
+const THINNEST_SELECTED_LINE_PX: f64 = 1.5;
 const SMALLEST_RADIUS_PX: f64 = 0.5;
 const LABEL_SIZE: f64 = 14.0;
 const LABEL_HIDDEN_BELOW_PX: f64 = 4.0;
@@ -33,6 +35,11 @@ const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
 const TOOLTIP_OFFSET_PX: f32 = 14.0;
 const ZOOM_PER_NOTCH: f64 = 1.1;
 const PIXELS_PER_NOTCH: f64 = 50.0;
+/// Linux reports 3 lines per wheel notch, and Windows its system setting, 3 by default.
+#[cfg(not(target_os = "macos"))]
+const LINES_PER_NOTCH: f64 = 3.0;
+#[cfg(target_os = "macos")]
+const LINES_PER_NOTCH: f64 = 1.0;
 const STABILIZATION_BATCH: usize = 50;
 /// vis-network runs a second tick in a frame when the first took under 40 % of the frame.
 const SECOND_TICK_BUDGET: Duration = Duration::from_micros(6_600);
@@ -363,10 +370,7 @@ impl GraphView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let notches = match event.delta {
-            ScrollDelta::Lines(lines) => f64::from(lines.y),
-            ScrollDelta::Pixels(pixels) => f64::from(pixels.y) / PIXELS_PER_NOTCH,
-        };
+        let notches = wheel_notches(event.delta);
         if notches != 0.0 {
             self.zoom(event.position, ZOOM_PER_NOTCH.powf(notches), cx);
         }
@@ -380,6 +384,7 @@ impl GraphView {
         self.camera
             .zoom_about(position, factor, self.viewport.get());
         self.forget_hover();
+        self.hover(position, cx);
         cx.notify();
     }
 
@@ -542,14 +547,10 @@ impl Frame {
             let selected = self
                 .selected
                 .is_some_and(|promoter| promoter == contact.a || promoter == contact.b);
-            let width = if selected {
-                SELECTED_CONTACT_WIDTH
-            } else {
-                1.0
-            };
-            let path = paths.entry((selected, color.0)).or_insert_with(|| {
-                PathBuilder::stroke(px((width * self.camera.zoom).max(THINNEST_LINE_PX) as f32))
-            });
+            let width = contact_width_px(selected, self.camera.zoom);
+            let path = paths
+                .entry((selected, color.0))
+                .or_insert_with(|| PathBuilder::stroke(px(width as f32)));
             path.move_to(screen[contact.a]);
             path.line_to(screen[contact.b]);
         }
@@ -707,6 +708,23 @@ fn contact_card(graph: &PromoterGraph, index: usize, mono: SharedString) -> impl
         .child(end(&graph.promoters[contact.b]))
 }
 
+/// Screen width of a contact: 1 world unit, or 2 when selected, with a floor in pixels.
+fn contact_width_px(selected: bool, zoom: f64) -> f64 {
+    if selected {
+        (SELECTED_CONTACT_WIDTH * zoom).max(THINNEST_SELECTED_LINE_PX)
+    } else {
+        zoom.max(THINNEST_LINE_PX)
+    }
+}
+
+/// Wheel notches in a scroll event. Smooth scrolling counts in fractions of a notch.
+fn wheel_notches(delta: ScrollDelta) -> f64 {
+    match delta {
+        ScrollDelta::Lines(lines) => f64::from(lines.y) / LINES_PER_NOTCH,
+        ScrollDelta::Pixels(pixels) => f64::from(pixels.y) / PIXELS_PER_NOTCH,
+    }
+}
+
 /// A value in its shortest exact form, or `NA` when missing.
 fn measurement(value: Option<f64>) -> String {
     value.map_or_else(|| "NA".to_owned(), |value| value.to_string())
@@ -740,6 +758,52 @@ fn segment_distance(point: WorldPoint, start: WorldPoint, end: WorldPoint) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hubble::GeneTable;
+
+    #[test]
+    fn selected_contacts_stay_visibly_thicker_when_zoomed_out() {
+        let zoom = 0.047;
+        assert!(contact_width_px(true, zoom) >= 3.0 * contact_width_px(false, zoom));
+    }
+
+    #[test]
+    fn one_wheel_notch_is_one_zoom_step() {
+        let notch = ScrollDelta::Lines(point(0.0, LINES_PER_NOTCH as f32));
+        assert_eq!(wheel_notches(notch), 1.0);
+    }
+
+    fn two_promoters() -> Arc<PromoterGraph> {
+        let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
+                    RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
+                    EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
+        Arc::new(PromoterGraph::parse(text, &GeneTable::default()).unwrap())
+    }
+
+    #[gpui::test]
+    fn the_tooltip_returns_after_a_zoom_under_a_still_pointer(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(GraphView::new);
+        view.update(cx, |view, cx| {
+            view.show(two_promoters(), Physics::PROMOTER_DEFAULTS, cx)
+        });
+        cx.run_until_parked();
+        let at = view.update(cx, |view, cx| {
+            let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+            view.viewport.set(viewport);
+            let at = view
+                .camera
+                .to_screen(view.layout.as_ref().unwrap().positions()[0], viewport);
+            view.pointer = at;
+            view.hover(at, cx);
+            at
+        });
+        cx.executor().advance_clock(TOOLTIP_DELAY);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.tooltip.is_some()));
+        view.update(cx, |view, cx| view.zoom(at, 1.1, cx));
+        cx.executor().advance_clock(TOOLTIP_DELAY);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.tooltip.is_some()));
+    }
 
     #[test]
     fn missing_measurements_print_na() {

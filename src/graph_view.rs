@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, BorderStyle, Bounds, ContentMask, Context, Corners, Edges, Hsla,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, PathBuilder, PinchEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent,
-    SharedString, StatefulInteractiveElement, Styled, Task, TextAlign, TextRun, Window, canvas,
-    div, font, point, px, quad, rgb, size, transparent_black,
+    App, AppContext as _, BorderStyle, Bounds, ContentMask, Context, Corners, Edges, EventEmitter,
+    Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathBuilder, PinchEvent, Pixels, Point, Render, ScrollDelta,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task, TextAlign, TextRun,
+    Window, canvas, div, font, point, px, quad, rgb, size, transparent_black,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use hubble::{Layout, Physics, Point as WorldPoint, Promoter, PromoterGraph, Rgb};
@@ -49,6 +49,15 @@ const STABILIZATION_BATCH: usize = 50;
 const FRAME: Duration = Duration::from_millis(16);
 /// vis-network runs a second tick in a frame when the first took under 40 % of the frame.
 const SECOND_TICK_BUDGET: Duration = Duration::from_micros(6_600);
+
+/// Tells the panels around the graph that something they show has changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GraphEvent {
+    /// Stabilization progress moved, started or ended.
+    Progress,
+    /// Live physics turned on or off.
+    Live,
+}
 
 /// What the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +172,8 @@ impl GraphView {
         self.selected = None;
         self.gesture = None;
         self.forget_hover();
+        cx.emit(GraphEvent::Progress);
+        cx.emit(GraphEvent::Live);
         self.stabilization = Some(cx.spawn(async move |this, cx| {
             loop {
                 let (stabilized, finished) = cx
@@ -175,6 +186,7 @@ impl GraphView {
                 let progress = layout.progress();
                 let shown = this.update(cx, |view, cx| {
                     view.progress = Some(progress);
+                    cx.emit(GraphEvent::Progress);
                     cx.notify();
                 });
                 if finished || shown.is_err() {
@@ -187,6 +199,7 @@ impl GraphView {
                 view.layout = Some(Arc::new(Mutex::new(layout)));
                 view.progress = None;
                 view.fit_pending = true;
+                cx.emit(GraphEvent::Progress);
                 cx.notify();
             })
             .ok();
@@ -210,6 +223,7 @@ impl GraphView {
             self.with_layout(Layout::restart);
             self.simulate(cx);
         }
+        cx.emit(GraphEvent::Live);
         cx.notify();
     }
 
@@ -221,6 +235,7 @@ impl GraphView {
             self.physics_live = true;
             self.simulate(cx);
         }
+        cx.emit(GraphEvent::Live);
         cx.notify();
     }
 
@@ -517,6 +532,8 @@ impl GraphView {
         Some(card)
     }
 }
+
+impl EventEmitter<GraphEvent> for GraphView {}
 
 impl Render for GraphView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

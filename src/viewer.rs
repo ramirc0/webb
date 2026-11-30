@@ -2,101 +2,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    Task, Window, div, px, rgb, rgba,
+    AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement, PathPromptOptions, Pixels,
+    Render, SharedString, StyleRefinement, Styled, Subscription, Task, Window, div, px, rgb, rgba,
 };
-use gpui_component::button::Button;
-use gpui_component::progress::Progress;
-use gpui_component::select::{Select, SelectEvent, SelectState};
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
-use gpui_component::switch::Switch;
-use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, IndexPath, Sizable as _, h_flex, v_flex};
-use hubble::{Biotype, DataFolder, Physics, PromoterGraph, Rgb};
+use gpui_component::select::{SelectEvent, SelectState};
+use gpui_component::{ActiveTheme as _, IndexPath, h_flex, v_flex};
+use hubble::{Biotype, DataFolder, PromoterGraph, Rgb};
 
 use crate::UI_FONT;
 use crate::graph_view::GraphView;
+use crate::physics_panel::PhysicsPanel;
+use crate::top_bar::TopBar;
 
 type Picker = SelectState<Vec<SharedString>>;
 
-/// One slider of the physics panel.
-struct Parameter {
-    label: &'static str,
-    /// What the parameter does, shown in its (i) tooltip.
-    description: &'static str,
-    minimum: f32,
-    maximum: f32,
-    step: f32,
-    decimals: usize,
-    value: fn(&Physics) -> f64,
-    set: fn(&mut Physics, f64),
-}
-
-/// Ranges follow the vis-network configurator, except the gravitational constant, whose
-/// configurator range stops at −30000 and cannot hold the promoter default.
-const PARAMETERS: [Parameter; 6] = [
-    Parameter {
-        label: "Gravitational constant",
-        description: "Repulsion between promoters. More negative values push them farther apart.",
-        minimum: -100_000.0,
-        maximum: 0.0,
-        step: 500.0,
-        decimals: 0,
-        value: |physics| physics.gravitational_constant,
-        set: |physics, value| physics.gravitational_constant = value,
-    },
-    Parameter {
-        label: "Central gravity",
-        description: "A constant pull toward the center. Higher values keep separate clusters closer together.",
-        minimum: 0.0,
-        maximum: 10.0,
-        step: 0.05,
-        decimals: 2,
-        value: |physics| physics.central_gravity,
-        set: |physics, value| physics.central_gravity = value,
-    },
-    Parameter {
-        label: "Spring length",
-        description: "Rest length of a contact. Longer springs spread connected promoters apart.",
-        minimum: 0.0,
-        maximum: 500.0,
-        step: 5.0,
-        decimals: 0,
-        value: |physics| physics.spring_length,
-        set: |physics, value| physics.spring_length = value,
-    },
-    Parameter {
-        label: "Spring constant",
-        description: "Stiffness of a contact. Higher values pull connected promoters to the spring length harder.",
-        minimum: 0.0,
-        maximum: 1.2,
-        step: 0.005,
-        decimals: 3,
-        value: |physics| physics.spring_constant,
-        set: |physics, value| physics.spring_constant = value,
-    },
-    Parameter {
-        label: "Damping",
-        description: "Share of velocity lost over time. Higher values settle sooner but move more sluggishly.",
-        minimum: 0.0,
-        maximum: 1.0,
-        step: 0.01,
-        decimals: 2,
-        value: |physics| physics.damping,
-        set: |physics, value| physics.damping = value,
-    },
-    Parameter {
-        label: "Avoid overlap",
-        description: "From 0 to 1. Above 0, repulsion acts from a promoter's edge, so large promoters keep apart.",
-        minimum: 0.0,
-        maximum: 1.0,
-        step: 0.01,
-        decimals: 2,
-        value: |physics| physics.avoid_overlap,
-        set: |physics, value| physics.avoid_overlap = value,
-    },
-];
+const TOP_BAR_HEIGHT: Pixels = px(44.0);
+const PANEL_WIDTH: Pixels = px(280.0);
 
 /// The window: dataset pickers, the graph with its legend, and the physics panel.
 pub(crate) struct Viewer {
@@ -106,11 +27,11 @@ pub(crate) struct Viewer {
     graph: Option<Arc<PromoterGraph>>,
     legend: Vec<Biotype>,
     message: Option<SharedString>,
-    physics: Physics,
     cell_lines: Entity<Picker>,
     chromosomes: Entity<Picker>,
-    sliders: Vec<Entity<SliderState>>,
     graph_view: Entity<GraphView>,
+    top_bar: Entity<TopBar>,
+    physics_panel: Entity<PhysicsPanel>,
     opening: Option<Task<()>>,
     loading: Option<Task<()>>,
     folder_prompt_pending: bool,
@@ -128,23 +49,20 @@ impl Viewer {
         let cell_lines = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let chromosomes = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let graph_view = cx.new(GraphView::new);
-        let physics = Physics::PROMOTER_DEFAULTS;
-        let sliders: Vec<Entity<SliderState>> = PARAMETERS
-            .iter()
-            .map(|parameter| {
-                cx.new(|_| {
-                    SliderState::new()
-                        .min(parameter.minimum)
-                        .max(parameter.maximum)
-                        .step(parameter.step)
-                        .default_value((parameter.value)(&physics) as f32)
-                })
-            })
-            .collect();
-        let mut subscriptions = vec![
+        let viewer = cx.weak_entity();
+        let top_bar = cx.new(|cx| {
+            TopBar::new(
+                cell_lines.clone(),
+                chromosomes.clone(),
+                graph_view.clone(),
+                viewer,
+                cx,
+            )
+        });
+        let physics_panel = cx.new(|cx| PhysicsPanel::new(graph_view.clone(), cx));
+        let subscriptions = vec![
             cx.subscribe_in(&cell_lines, window, Self::pick_cell_line),
             cx.subscribe_in(&chromosomes, window, Self::pick_chromosome),
-            cx.observe(&graph_view, |_, _, cx| cx.notify()),
             // A picker opened before the window is active gets no parent, and the portal
             // shows it away from hubble. So the startup prompt waits for activation.
             cx.observe_window_activation(window, |viewer, window, cx| {
@@ -154,15 +72,6 @@ impl Viewer {
                 }
             }),
         ];
-        for (index, slider) in sliders.iter().enumerate() {
-            subscriptions.push(
-                cx.subscribe(slider, move |viewer, _, event: &SliderEvent, cx| {
-                    if let SliderEvent::Change(value) = event {
-                        viewer.adjust(index, value.start(), cx);
-                    }
-                }),
-            );
-        }
         let mut viewer = Viewer {
             data: None,
             cell_line: None,
@@ -170,11 +79,11 @@ impl Viewer {
             graph: None,
             legend: Vec::new(),
             message: None,
-            physics,
             cell_lines,
             chromosomes,
-            sliders,
             graph_view,
+            top_bar,
+            physics_panel,
             opening: None,
             loading: None,
             folder_prompt_pending: false,
@@ -191,7 +100,7 @@ impl Viewer {
         viewer
     }
 
-    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.folder_picker_open {
             return;
         }
@@ -352,7 +261,11 @@ impl Viewer {
                     viewer.legend = graph.legend();
                     viewer.graph = Some(graph.clone());
                     viewer.message = None;
-                    let physics = viewer.physics;
+                    let counts = (graph.promoters.len(), graph.contacts.len());
+                    viewer
+                        .top_bar
+                        .update(cx, |bar, cx| bar.set_counts(counts, cx));
+                    let physics = viewer.physics_panel.read(cx).physics();
                     viewer
                         .graph_view
                         .update(cx, |view, cx| view.show(graph, physics, cx));
@@ -365,101 +278,9 @@ impl Viewer {
         cx.notify();
     }
 
-    fn adjust(&mut self, index: usize, value: f32, cx: &mut Context<Self>) {
-        let parameter = &PARAMETERS[index];
-        let step = f64::from(parameter.step);
-        (parameter.set)(&mut self.physics, (f64::from(value) / step).round() * step);
-        let physics = self.physics;
-        self.graph_view
-            .update(cx, |view, cx| view.set_physics(physics, cx));
-        cx.notify();
-    }
-
-    fn reset_physics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.physics = Physics::PROMOTER_DEFAULTS;
-        for (slider, parameter) in self.sliders.iter().zip(&PARAMETERS) {
-            let value = (parameter.value)(&self.physics) as f32;
-            slider.update(cx, |slider, cx| slider.set_value(value, window, cx));
-        }
-        let physics = self.physics;
-        self.graph_view
-            .update(cx, |view, cx| view.set_physics(physics, cx));
-        cx.notify();
-    }
-
     fn fail(&mut self, message: String, cx: &mut Context<Self>) {
         self.message = Some(message.into());
         cx.notify();
-    }
-
-    fn top_bar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let progress = self.graph_view.read(cx).progress();
-        h_flex()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .debug_selector(|| "cell-line-picker".into())
-                    .w(px(150.0))
-                    .child(
-                        Select::new(&self.cell_lines)
-                            .placeholder("Cell line")
-                            .small(),
-                    ),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "chromosome-picker".into())
-                    .w(px(130.0))
-                    .child(
-                        Select::new(&self.chromosomes)
-                            .placeholder("Chromosome")
-                            .small(),
-                    ),
-            )
-            .children(self.graph.as_ref().map(|graph| {
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "{} promoters · {} contacts",
-                        graph.promoters.len(),
-                        graph.contacts.len()
-                    ))
-            }))
-            .children(progress.map(|progress| {
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Progress::new("stabilization")
-                            .value(100.0 * progress as f32)
-                            .w(px(120.0)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child("Stabilizing"),
-                    )
-            }))
-            .child(div().flex_1())
-            .child(
-                Button::new("open").label("Open folder…").small().on_click(
-                    cx.listener(|viewer, _, window, cx| viewer.choose_folder(window, cx)),
-                ),
-            )
-            .child(
-                Button::new("fit")
-                    .label("Fit")
-                    .small()
-                    .on_click(cx.listener(|viewer, _, _, cx| {
-                        viewer.graph_view.update(cx, |view, cx| view.fit(cx))
-                    })),
-            )
     }
 
     fn legend(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
@@ -496,76 +317,6 @@ impl Viewer {
                 )
         )
     }
-
-    fn physics_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let live = self.graph_view.read(cx).is_live();
-        let sliders =
-            PARAMETERS
-                .iter()
-                .zip(&self.sliders)
-                .enumerate()
-                .map(|(index, (parameter, slider))| {
-                    let description = parameter.description;
-                    let info = div()
-                        .id(("parameter-info", index))
-                        .size(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.muted_foreground)
-                        .text_color(theme.muted_foreground)
-                        .text_size(px(9.0))
-                        .child("i")
-                        .tooltip(move |window, cx| Tooltip::new(description).build(window, cx));
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .text_sm()
-                                .child(h_flex().gap_1p5().child(parameter.label).child(info))
-                                .child(div().text_color(theme.muted_foreground).child(format!(
-                                    "{:.*}",
-                                    parameter.decimals,
-                                    (parameter.value)(&self.physics)
-                                ))),
-                        )
-                        .child(Slider::new(slider))
-                });
-        v_flex()
-            .w(px(280.0))
-            .h_full()
-            .p_3()
-            .gap_4()
-            .border_l_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Physics"),
-                    )
-                    .child(Switch::new("physics").checked(live).on_click(cx.listener(
-                        |viewer, checked: &bool, _, cx| {
-                            let checked = *checked;
-                            viewer
-                                .graph_view
-                                .update(cx, |view, cx| view.set_live(checked, cx));
-                        },
-                    ))),
-            )
-            .children(sliders)
-            .child(
-                Button::new("reset").label("Reset").small().on_click(
-                    cx.listener(|viewer, _, window, cx| viewer.reset_physics(window, cx)),
-                ),
-            )
-    }
 }
 
 impl Render for Viewer {
@@ -588,7 +339,11 @@ impl Render for Viewer {
             .font_family(UI_FONT)
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(self.top_bar(cx))
+            .child(
+                self.top_bar
+                    .clone()
+                    .cached(StyleRefinement::default().w_full().h(TOP_BAR_HEIGHT)),
+            )
             .child(
                 h_flex()
                     .flex_1()
@@ -603,7 +358,11 @@ impl Render for Viewer {
                             .children(self.legend(cx))
                             .children(message),
                     )
-                    .child(self.physics_panel(cx)),
+                    .child(
+                        self.physics_panel
+                            .clone()
+                            .cached(StyleRefinement::default().w(PANEL_WIDTH).h_full()),
+                    ),
             )
     }
 }

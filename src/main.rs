@@ -4,6 +4,8 @@
 
 mod camera;
 mod graph_view;
+mod physics_panel;
+mod top_bar;
 mod viewer;
 
 use std::borrow::Cow;

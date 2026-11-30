@@ -19,13 +19,13 @@ const GENE_TABLE: &str = "gencode_separated.tsv";
 /// # fs::write(folder.join("annotated-MCF-7-chr21.txt"), "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\t\
 /// #     RPKM_sense_P1\tgene_name_P1\tRPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
 /// #     EH38E1\tEH38E2\tENSG01\tENSG01\t0\t1\tALPHA\t0\t1\tALPHA\t1\t1\n").unwrap();
-/// use hubble_core::DataFolder;
+/// use hubble::DataFolder;
 ///
 /// let data = DataFolder::open(&folder)?;
 /// let graph = data.load(&data.datasets()[0])?;
 /// assert_eq!(graph.contacts.len(), 1);
 /// # fs::remove_dir_all(&folder).unwrap();
-/// # Ok::<(), hubble_core::LoadError>(())
+/// # Ok::<(), hubble::LoadError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct DataFolder {
@@ -43,12 +43,12 @@ pub struct DataFolder {
 /// # fs::create_dir_all(&folder).unwrap();
 /// # fs::write(folder.join("gencode_separated.tsv"), "").unwrap();
 /// # fs::write(folder.join("annotated-MCF_10A-chrX.txt"), "").unwrap();
-/// # let data = hubble_core::DataFolder::open(&folder)?;
+/// # let data = hubble::DataFolder::open(&folder)?;
 /// let dataset = &data.datasets()[0];
 /// assert_eq!(dataset.cell_line, "MCF_10A");
 /// assert_eq!(dataset.chromosome.to_string(), "chrX");
 /// # fs::remove_dir_all(&folder).unwrap();
-/// # Ok::<(), hubble_core::LoadError>(())
+/// # Ok::<(), hubble::LoadError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dataset {
@@ -71,11 +71,11 @@ pub struct Dataset {
 /// # for name in ["chrX", "chr10", "chr2"] {
 /// #     fs::write(folder.join(format!("annotated-K562-{name}.txt")), "").unwrap();
 /// # }
-/// # let data = hubble_core::DataFolder::open(&folder)?;
+/// # let data = hubble::DataFolder::open(&folder)?;
 /// let names: Vec<String> = data.datasets().iter().map(|d| d.chromosome.to_string()).collect();
 /// assert_eq!(names, ["chr2", "chr10", "chrX"]);
 /// # fs::remove_dir_all(&folder).unwrap();
-/// # Ok::<(), hubble_core::LoadError>(())
+/// # Ok::<(), hubble::LoadError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Chromosome(String);
@@ -99,12 +99,12 @@ impl DataFolder {
     /// # fs::create_dir_all(folder.join("K562")).unwrap();
     /// # fs::write(folder.join("gencode_separated.tsv"), "").unwrap();
     /// # fs::write(folder.join("K562/annotated-K562-chr1.txt"), "").unwrap();
-    /// use hubble_core::DataFolder;
+    /// use hubble::DataFolder;
     ///
     /// let data = DataFolder::open(&folder)?;
     /// assert_eq!(data.datasets().len(), 1);
     /// # fs::remove_dir_all(&folder).unwrap();
-    /// # Ok::<(), hubble_core::LoadError>(())
+    /// # Ok::<(), hubble::LoadError>(())
     /// ```
     pub fn open(path: &Path) -> Result<Self, LoadError> {
         let mut files = Vec::new();
@@ -150,11 +150,11 @@ impl DataFolder {
     /// # for name in ["MCF_10A-chr1", "MCF-7-chr2", "Caco2-chr1"] {
     /// #     fs::write(folder.join(format!("annotated-{name}.txt")), "").unwrap();
     /// # }
-    /// # let data = hubble_core::DataFolder::open(&folder)?;
+    /// # let data = hubble::DataFolder::open(&folder)?;
     /// let cells: Vec<&str> = data.datasets().iter().map(|d| d.cell_line.as_str()).collect();
     /// assert_eq!(cells, ["Caco2", "MCF-7", "MCF_10A"]);
     /// # fs::remove_dir_all(&folder).unwrap();
-    /// # Ok::<(), hubble_core::LoadError>(())
+    /// # Ok::<(), hubble::LoadError>(())
     /// ```
     pub fn datasets(&self) -> &[Dataset] {
         &self.datasets
@@ -174,11 +174,11 @@ impl DataFolder {
     /// # fs::create_dir_all(&folder).unwrap();
     /// # fs::write(folder.join("gencode_separated.tsv"), "").unwrap();
     /// # fs::write(folder.join("annotated-HepG2-chr7.txt"), "P1\tP2\n").unwrap();
-    /// # let data = hubble_core::DataFolder::open(&folder)?;
+    /// # let data = hubble::DataFolder::open(&folder)?;
     /// let error = data.load(&data.datasets()[0]).unwrap_err();
     /// assert!(error.to_string().ends_with("annotated-HepG2-chr7.txt:1: missing column gene_P1"));
     /// # fs::remove_dir_all(&folder).unwrap();
-    /// # Ok::<(), hubble_core::LoadError>(())
+    /// # Ok::<(), hubble::LoadError>(())
     /// ```
     pub fn load(&self, dataset: &Dataset) -> Result<PromoterGraph, LoadError> {
         PromoterGraph::parse(&read(&dataset.path)?, &self.genes)

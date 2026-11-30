@@ -6,7 +6,7 @@ use std::fmt;
 /// # Examples
 ///
 /// ```
-/// use hubble_core::Rgb;
+/// use hubble::Rgb;
 ///
 /// assert_eq!(Rgb::FALLBACK, Rgb(0x457B9D));
 /// ```
@@ -45,7 +45,7 @@ const UNKNOWN: &str = "unknown";
 /// # Examples
 ///
 /// ```
-/// use hubble_core::Biotype;
+/// use hubble::Biotype;
 ///
 /// let mut types = vec![Biotype::from("unknown"), Biotype::from("scaRNA"), Biotype::from("lncRNA")];
 /// types.sort();
@@ -65,7 +65,7 @@ impl Biotype {
     /// # Examples
     ///
     /// ```
-    /// use hubble_core::{Biotype, Rgb};
+    /// use hubble::{Biotype, Rgb};
     ///
     /// assert_eq!(Biotype::from("lncRNA").color(), Rgb(0xFFD700));
     /// assert_eq!(Biotype::from("scaRNA").color(), Rgb::FALLBACK);

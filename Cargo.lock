@@ -2617,12 +2617,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
- "hubble-core",
 ]
-
-[[package]]
-name = "hubble-core"
-version = "0.1.0"
 
 [[package]]
 name = "hybrid-array"

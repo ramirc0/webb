@@ -26,7 +26,7 @@ const THINNEST_LINE_PX: f64 = 0.3;
 const THINNEST_SELECTED_LINE_PX: f64 = 1.5;
 const SMALLEST_RADIUS_PX: f64 = 0.5;
 const LABEL_SIZE: f64 = 14.0;
-const LABEL_HIDDEN_BELOW_PX: f64 = 4.0;
+const LABEL_HIDDEN_BELOW_PX: f64 = 7.0;
 const LABEL_MAX_PX: f64 = 30.0;
 const LABEL_GAP: f64 = 3.0;
 /// Label sizes snap to this step, so frames of a smooth zoom reuse gpui's shaped text.
@@ -674,7 +674,7 @@ impl Frame {
         }
     }
 
-    /// Labels scale with zoom up to 30 px, fade out from 5 to 4 px, and are hidden below.
+    /// Labels scale with zoom up to 30 px, fade out from 8 to 7 px, and are hidden below.
     fn paint_labels(
         &self,
         screen: &[Point<Pixels>],
@@ -877,6 +877,9 @@ mod tests {
         // gpui caches shaped text by size, so a smooth zoom must not shape every frame anew.
         assert_eq!(label_font_px(0.50), label_font_px(0.51));
         assert_eq!(label_font_px(0.2), None);
+        // Labels under 7 px were hard to read on the laptop, so they stay hidden.
+        assert_eq!(label_font_px(6.0 / LABEL_SIZE), None);
+        assert_eq!(label_font_px(7.5 / LABEL_SIZE), Some(7.5));
         assert_eq!(label_font_px(5.0), Some(LABEL_MAX_PX));
     }
 

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement, PathPromptOptions, Pixels,
+    AppContext as _, Context, Entity, IntoElement, ParentElement, PathPromptOptions, Pixels,
     Render, SharedString, StyleRefinement, Styled, Subscription, Task, Window, div, px, rgb, rgba,
 };
 use gpui_component::select::{SelectEvent, SelectState};
@@ -283,7 +283,7 @@ impl Viewer {
         cx.notify();
     }
 
-    fn legend(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+    fn legend(&self) -> Option<impl IntoElement> {
         self.graph.as_ref()?;
         let swatch = |color: Rgb| div().size(px(10.0)).rounded_full().bg(rgb(color.0));
         let entries = self.legend.iter().map(|biotype| {
@@ -314,7 +314,7 @@ impl Viewer {
                         .gap_2()
                         .child(div().w(px(10.0)).h(px(2.0)).bg(rgb(Rgb::FALLBACK.0)))
                         .child("Mixed contact"),
-                )
+                ),
         )
     }
 }
@@ -355,7 +355,7 @@ impl Render for Viewer {
                             .h_full()
                             .min_w_0()
                             .child(self.graph_view.clone())
-                            .children(self.legend(cx))
+                            .children(self.legend())
                             .children(message),
                     )
                     .child(

@@ -249,6 +249,35 @@ impl PromoterGraph {
         types.into_iter().cloned().collect()
     }
 
+    /// Returns the promoters in contact with `promoter`, in index order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use webb::{GeneTable, PromoterGraph};
+    /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
+    /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
+    /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n\
+    /// #             EH38E3\tEH38E1\t\t\t\t\t\t\t\t\t\t\n";
+    /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
+    /// assert_eq!(graph.neighbors(0), [1, 2]);
+    /// assert_eq!(graph.neighbors(1), [0]);
+    /// # Ok::<(), webb::LoadError>(())
+    /// ```
+    pub fn neighbors(&self, promoter: usize) -> Vec<usize> {
+        let mut neighbors: Vec<usize> = self
+            .contacts
+            .iter()
+            .filter_map(|contact| match (contact.a == promoter, contact.b == promoter) {
+                (true, _) => Some(contact.b),
+                (_, true) => Some(contact.a),
+                _ => None,
+            })
+            .collect();
+        neighbors.sort_unstable();
+        neighbors
+    }
+
     /// Returns the color of a contact: the shared primary type's color, or
     /// [`Rgb::FALLBACK`] when the ends differ.
     ///

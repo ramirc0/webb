@@ -268,11 +268,13 @@ impl PromoterGraph {
         let mut neighbors: Vec<usize> = self
             .contacts
             .iter()
-            .filter_map(|contact| match (contact.a == promoter, contact.b == promoter) {
-                (true, _) => Some(contact.b),
-                (_, true) => Some(contact.a),
-                _ => None,
-            })
+            .filter_map(
+                |contact| match (contact.a == promoter, contact.b == promoter) {
+                    (true, _) => Some(contact.b),
+                    (_, true) => Some(contact.a),
+                    _ => None,
+                },
+            )
             .collect();
         neighbors.sort_unstable();
         neighbors

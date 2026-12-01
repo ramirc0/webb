@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, BorderStyle, Bounds, ContentMask, Context, Corners, Edges, EventEmitter,
-    Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathBuilder, PinchEvent, Pixels, Point, Render, ScrollDelta,
-    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task, TextAlign, TextRun,
-    Window, canvas, div, font, point, px, quad, rgb, size, transparent_black,
+    FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, PinchEvent, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task, TextAlign,
+    TextRun, Window, actions, canvas, div, font, point, px, quad, rgb, size, transparent_black,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use webb::{Layout, Physics, Point as WorldPoint, Promoter, PromoterGraph, Rgb};
@@ -18,6 +18,18 @@ use crate::UI_FONT;
 use crate::camera::Camera;
 
 const BACKGROUND: u32 = 0x1A1A2E;
+/// The dashed ring around a promoter whose row the details panel hovers.
+const HINT_RING: u32 = 0x7AA2FF;
+const HINT_RING_GAP_PX: f32 = 5.0;
+/// With a selection, promoters and contacts outside its neighborhood fade to this opacity.
+const FADED: f32 = 0.18;
+/// Contacts between two neighbors of the selection, which are part of the picture but not
+/// its focus.
+const NEIGHBORHOOD_CONTACT: f32 = 0.55;
+/// The neighborhood keeps its labels at this size when the zoom would hide them.
+const NEIGHBORHOOD_LABEL_PX: f64 = 11.0;
+/// History entries shown in the breadcrumb.
+const BREADCRUMB_LENGTH: usize = 3;
 const SELECTION_RING: u32 = 0xFF5C8A;
 const SELECTION_RING_PX: f32 = 2.0;
 const SELECTED_CONTACT_WIDTH: f64 = 2.0;
@@ -57,7 +69,19 @@ pub(crate) enum GraphEvent {
     Progress,
     /// Live physics turned on or off.
     Live,
+    /// The selected promoter changed.
+    Selection,
 }
+
+actions!(
+    graph,
+    [
+        /// Clears the selected promoter.
+        ClearSelection,
+        /// Selects the promoter selected before the current one.
+        GoBack
+    ]
+);
 
 /// What the pointer is over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +144,13 @@ pub(crate) struct GraphView {
     viewport: Rc<Cell<Bounds<Pixels>>>,
     fit_pending: bool,
     selected: Option<usize>,
+    /// For each promoter, whether it is the selection or one of its contacts.
+    neighborhood: Option<Rc<Vec<bool>>>,
+    /// Promoters selected before the current one, oldest first.
+    history: Vec<usize>,
+    /// A promoter the details panel points at.
+    hint: Option<usize>,
+    focus_handle: FocusHandle,
     gesture: Option<Gesture>,
     hovered: Option<Target>,
     tooltip: Option<(Target, Point<Pixels>)>,
@@ -130,7 +161,7 @@ pub(crate) struct GraphView {
 }
 
 impl GraphView {
-    pub(crate) fn new(_cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         GraphView {
             drawing: None,
             layout: None,
@@ -143,6 +174,10 @@ impl GraphView {
             viewport: Rc::default(),
             fit_pending: false,
             selected: None,
+            neighborhood: None,
+            history: Vec::new(),
+            hint: None,
+            focus_handle: cx.focus_handle(),
             gesture: None,
             hovered: None,
             tooltip: None,
@@ -169,7 +204,9 @@ impl GraphView {
         self.physics = physics;
         self.physics_live = false;
         self.progress = Some(0.0);
-        self.selected = None;
+        self.history.clear();
+        self.hint = None;
+        self.set_selection(None, cx);
         self.gesture = None;
         self.forget_hover();
         cx.emit(GraphEvent::Progress);
@@ -244,6 +281,100 @@ impl GraphView {
         cx.notify();
     }
 
+    /// The graph on screen and its selected promoter.
+    pub(crate) fn selection(&self) -> Option<(Arc<PromoterGraph>, usize)> {
+        Some((self.drawing.as_ref()?.graph.clone(), self.selected?))
+    }
+
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    /// Selects a promoter, or clears the selection, as a user's step. A new selection
+    /// remembers the previous one, and clearing forgets the whole walk.
+    pub(crate) fn select(&mut self, promoter: Option<usize>, cx: &mut Context<Self>) {
+        match (self.selected, promoter) {
+            (_, None) => self.history.clear(),
+            (Some(previous), Some(next)) if previous != next => self.history.push(previous),
+            _ => {}
+        }
+        self.set_selection(promoter, cx);
+    }
+
+    /// Returns to the promoter selected before the current one.
+    pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(previous) = self.history.pop() {
+            self.set_selection(Some(previous), cx);
+        }
+    }
+
+    /// Rings a promoter on the canvas, or removes the ring.
+    pub(crate) fn set_hint(&mut self, promoter: Option<usize>, cx: &mut Context<Self>) {
+        if self.hint != promoter {
+            self.hint = promoter;
+            cx.notify();
+        }
+    }
+
+    /// Frames a promoter and its contacts.
+    pub(crate) fn focus_neighborhood(&mut self, promoter: usize, cx: &mut Context<Self>) {
+        let Some(drawing) = &self.drawing else {
+            return;
+        };
+        let mut members = drawing.graph.neighbors(promoter);
+        members.push(promoter);
+        if let Some(camera) = self.framing(members) {
+            self.camera = camera;
+            cx.notify();
+        }
+    }
+
+    fn set_selection(&mut self, promoter: Option<usize>, cx: &mut Context<Self>) {
+        self.selected = promoter;
+        self.neighborhood = promoter
+            .zip(self.drawing.as_ref())
+            .map(|(promoter, drawing)| {
+                let mut members = vec![false; drawing.graph.promoters.len()];
+                members[promoter] = true;
+                for neighbor in drawing.graph.neighbors(promoter) {
+                    members[neighbor] = true;
+                }
+                Rc::new(members)
+            });
+        cx.emit(GraphEvent::Selection);
+        cx.notify();
+    }
+
+    /// The camera that shows the given promoters, if the viewport has a size.
+    fn framing(&self, promoters: impl IntoIterator<Item = usize>) -> Option<Camera> {
+        let viewport = self.viewport.get();
+        if viewport.size.width <= px(0.0) || viewport.size.height <= px(0.0) {
+            return None;
+        }
+        let drawing = self.drawing.as_ref()?;
+        let mut min = WorldPoint {
+            x: f64::INFINITY,
+            y: f64::INFINITY,
+        };
+        let mut max = WorldPoint {
+            x: f64::NEG_INFINITY,
+            y: f64::NEG_INFINITY,
+        };
+        for index in promoters {
+            let (at, radius) = (
+                self.positions.get(index)?,
+                drawing.graph.promoters[index].radius,
+            );
+            min.x = min.x.min(at.x - radius);
+            min.y = min.y.min(at.y - radius);
+            max.x = max.x.max(at.x + radius);
+            max.y = max.y.max(at.y + radius);
+        }
+        min.x
+            .is_finite()
+            .then(|| Camera::fitting(min, max, viewport))
+    }
+
     fn with_layout(&self, change: impl FnOnce(&mut Layout)) {
         if let Some(layout) = &self.layout {
             change(&mut layout.lock().unwrap_or_else(PoisonError::into_inner));
@@ -302,25 +433,8 @@ impl GraphView {
             window.request_animation_frame();
             return;
         }
-        let Some(drawing) = &self.drawing else {
-            return;
-        };
-        let mut min = WorldPoint {
-            x: f64::INFINITY,
-            y: f64::INFINITY,
-        };
-        let mut max = WorldPoint {
-            x: f64::NEG_INFINITY,
-            y: f64::NEG_INFINITY,
-        };
-        for (promoter, at) in drawing.graph.promoters.iter().zip(&self.positions) {
-            min.x = min.x.min(at.x - promoter.radius);
-            min.y = min.y.min(at.y - promoter.radius);
-            max.x = max.x.max(at.x + promoter.radius);
-            max.y = max.y.max(at.y + promoter.radius);
-        }
-        if min.x.is_finite() {
-            self.camera = Camera::fitting(min, max, viewport);
+        if let Some(camera) = self.framing(0..self.positions.len()) {
+            self.camera = camera;
         }
         self.fit_pending = false;
     }
@@ -361,7 +475,8 @@ impl GraphView {
         })
     }
 
-    fn press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
         self.forget_hover();
         let viewport = self.viewport.get();
         if !viewport.contains(&event.position) {
@@ -383,7 +498,7 @@ impl GraphView {
         };
         self.gesture = Some(match grabbed {
             Some((promoter, grip)) => {
-                self.selected = Some(promoter);
+                self.select(Some(promoter), cx);
                 Gesture::Move { promoter, grip }
             }
             None => Gesture::Pan {
@@ -432,7 +547,7 @@ impl GraphView {
             Some(Gesture::Pan { start, last }) => {
                 let moved = last - start;
                 if moved.x.abs() < px(CLICK_SLOP_PX) && moved.y.abs() < px(CLICK_SLOP_PX) {
-                    self.selected = None;
+                    self.select(None, cx);
                 }
             }
             None => return,
@@ -496,7 +611,44 @@ impl GraphView {
             positions: self.positions.clone(),
             camera: self.camera,
             selected: self.selected,
+            neighborhood: self.neighborhood.clone(),
+            hint: self.hint,
         })
+    }
+
+    /// The walk to the current selection, with the keys that move along it.
+    fn breadcrumb(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let selected = self.selected?;
+        let drawing = self.drawing.as_ref()?;
+        let accession = |index: usize| drawing.graph.promoters[index].accession.clone();
+        let skip = self.history.len().saturating_sub(BREADCRUMB_LENGTH);
+        let earlier = self.history[skip..].iter().map(|&index| accession(index));
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .absolute()
+                .left_3()
+                .bottom_3()
+                .gap_1p5()
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .bg(gpui::rgba(0x000000A6))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(if self.history.is_empty() {
+                    "Selected:"
+                } else {
+                    "History:"
+                })
+                .children(earlier.map(|accession| div().child(format!("{accession} ›"))))
+                .child(div().text_color(gpui::white()).child(accession(selected)))
+                .child(div().ml_2().child(if self.history.is_empty() {
+                    "Esc clears"
+                } else {
+                    "Esc clears · ⌫ goes back"
+                })),
+        )
     }
 
     fn tooltip_card(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
@@ -573,7 +725,12 @@ impl Render for GraphView {
                     .text_color(muted)
                     .child(format!("Laying out the graph… {:.0} %", 100.0 * progress))
             }))
+            .children(self.breadcrumb(cx))
             .children(self.tooltip_card(cx))
+            .key_context("GraphView")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|view, _: &ClearSelection, _, cx| view.select(None, cx)))
+            .on_action(cx.listener(|view, _: &GoBack, _, cx| view.go_back(cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_move(cx.listener(Self::pointer_moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::lift))
@@ -595,9 +752,19 @@ struct Frame {
     positions: Vec<WorldPoint>,
     camera: Camera,
     selected: Option<usize>,
+    neighborhood: Option<Rc<Vec<bool>>>,
+    hint: Option<usize>,
 }
 
 impl Frame {
+    /// Whether a promoter shows at full strength: always without a selection, and with one
+    /// only inside its neighborhood.
+    fn in_focus(&self, promoter: usize) -> bool {
+        self.neighborhood
+            .as_ref()
+            .is_none_or(|members| members[promoter])
+    }
+
     fn paint(&self, viewport: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
             let screen: Vec<Point<Pixels>> = self
@@ -611,7 +778,8 @@ impl Frame {
         });
     }
 
-    /// Strokes contacts in one path per color, then the selected promoter's contacts on top.
+    /// Strokes contacts in one path per layer and color. With a selection, contacts away
+    /// from it fade, contacts among its neighbors dim, and its own contacts draw on top.
     fn paint_contacts(
         &self,
         screen: &[Point<Pixels>],
@@ -620,7 +788,7 @@ impl Frame {
     ) {
         let graph = &self.drawing.graph;
         let colored = graph.contacts.iter().zip(&self.drawing.contact_colors);
-        let mut paths: BTreeMap<(bool, u32), PathBuilder> = BTreeMap::new();
+        let mut paths: BTreeMap<(u8, u32), PathBuilder> = BTreeMap::new();
         for (contact, color) in colored {
             if !may_cross(screen[contact.a], screen[contact.b], viewport) {
                 continue;
@@ -628,16 +796,29 @@ impl Frame {
             let selected = self
                 .selected
                 .is_some_and(|promoter| promoter == contact.a || promoter == contact.b);
+            let layer = match (
+                selected,
+                self.in_focus(contact.a) && self.in_focus(contact.b),
+            ) {
+                (true, _) => 2,
+                (false, true) => 1,
+                (false, false) => 0,
+            };
             let width = contact_width_px(selected, self.camera.zoom);
             let path = paths
-                .entry((selected, color.0))
+                .entry((layer, color.0))
                 .or_insert_with(|| PathBuilder::stroke(px(width as f32)));
             path.move_to(screen[contact.a]);
             path.line_to(screen[contact.b]);
         }
-        for ((_, color), path) in paths {
+        for ((layer, color), path) in paths {
+            let opacity = match (self.selected.is_some(), layer) {
+                (false, _) | (true, 2) => 1.0,
+                (true, 1) => NEIGHBORHOOD_CONTACT,
+                (true, _) => FADED,
+            };
             if let Ok(path) = path.build() {
-                window.paint_path(path, hsla(Rgb(color)));
+                window.paint_path(path, hsla(Rgb(color)).opacity(opacity));
             }
         }
     }
@@ -663,18 +844,35 @@ impl Frame {
             } else {
                 (px(0.0), transparent_black())
             };
+            let opacity = if self.in_focus(index) { 1.0 } else { FADED };
             window.paint_quad(quad(
                 bounds,
                 Corners::all(radius),
-                hsla(self.drawing.promoter_colors[index]),
+                hsla(self.drawing.promoter_colors[index]).opacity(opacity),
                 Edges::all(ring),
                 ring_color,
                 BorderStyle::Solid,
             ));
+            if self.hint == Some(index) {
+                let reach = radius + px(HINT_RING_GAP_PX);
+                window.paint_quad(quad(
+                    Bounds::new(
+                        point(center.x - reach, center.y - reach),
+                        size(reach * 2.0, reach * 2.0),
+                    ),
+                    Corners::all(reach),
+                    transparent_black(),
+                    Edges::all(px(SELECTION_RING_PX)),
+                    hsla(Rgb(HINT_RING)),
+                    BorderStyle::Dashed,
+                ));
+            }
         }
     }
 
     /// Labels scale with zoom up to 30 px, fade out from 8 to 7 px, and are hidden below.
+    /// With a selection, its neighborhood keeps labels at 11 px at any zoom, and labels away
+    /// from it fade.
     fn paint_labels(
         &self,
         screen: &[Point<Pixels>],
@@ -683,22 +881,35 @@ impl Frame {
         cx: &mut App,
     ) {
         let on_screen = LABEL_SIZE * self.camera.zoom;
-        let Some(size) = label_font_px(self.camera.zoom) else {
-            return;
-        };
-        let font_size = px(size as f32);
-        let line_height = font_size * 1.2;
-        let color = Hsla {
-            a: (on_screen - LABEL_HIDDEN_BELOW_PX).min(1.0) as f32,
-            ..gpui::white()
-        };
+        let zoomed = label_font_px(self.camera.zoom);
+        let fade_in = (on_screen - LABEL_HIDDEN_BELOW_PX).clamp(0.0, 1.0) as f32;
         let label_font = font(UI_FONT);
         let promoters = &self.drawing.graph.promoters;
         let mut drawn = 0;
-        for ((promoter, center), text) in promoters.iter().zip(screen).zip(&self.drawing.labels) {
+        for (index, ((promoter, center), text)) in promoters
+            .iter()
+            .zip(screen)
+            .zip(&self.drawing.labels)
+            .enumerate()
+        {
             if drawn == MAX_LABELS {
                 break;
             }
+            let in_neighborhood = self
+                .neighborhood
+                .as_ref()
+                .is_some_and(|members| members[index]);
+            let (size, alpha) = match (zoomed, in_neighborhood) {
+                (Some(size), true) => (size.max(NEIGHBORHOOD_LABEL_PX), 1.0),
+                (None, true) => (NEIGHBORHOOD_LABEL_PX, 1.0),
+                (Some(size), false) => (
+                    size,
+                    fade_in * if self.in_focus(index) { 1.0 } else { FADED },
+                ),
+                (None, false) => continue,
+            };
+            let font_size = px(size as f32);
+            let line_height = font_size * 1.2;
             let top = center.y + px(((promoter.radius + LABEL_GAP) * self.camera.zoom) as f32);
             let reach = font_size * 10.0;
             let visible = top < viewport.bottom()
@@ -711,7 +922,10 @@ impl Frame {
             let run = TextRun {
                 len: text.len(),
                 font: label_font.clone(),
-                color,
+                color: Hsla {
+                    a: alpha,
+                    ..gpui::white()
+                },
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -923,6 +1137,24 @@ mod tests {
         }
         let moved = view.read_with(cx, |view, _| view.positions[1]);
         assert!(moved.x > partner.x + 50.0, "{partner:?} -> {moved:?}");
+    }
+
+    #[gpui::test]
+    fn the_walk_remembers_where_it_has_been(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(GraphView::new);
+        view.update(cx, |view, cx| {
+            view.show(two_promoters(), Physics::PROMOTER_DEFAULTS, cx);
+            view.select(Some(0), cx);
+            assert_eq!(view.neighborhood.as_deref(), Some(&vec![true, true]));
+            view.select(Some(1), cx);
+            view.select(Some(1), cx);
+            assert_eq!(view.history, [0]);
+            view.go_back(cx);
+            assert_eq!((view.selected, view.history.len()), (Some(0), 0));
+            view.select(Some(1), cx);
+            view.select(None, cx);
+            assert_eq!((view.selected, view.history.len()), (None, 0));
+        });
     }
 
     #[gpui::test]

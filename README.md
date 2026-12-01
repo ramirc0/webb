@@ -35,7 +35,8 @@ cargo build --release
 cargo run --release -- path/to/data
 ```
 * Without an argument, webb asks for the folder once its window is active.
-* Pick a cell line and a chromosome at the top. Scroll or pinch to zoom, drag the background to pan, and drag a promoter to move it. Click a promoter to highlight its contacts.
+* Pick a cell line and a chromosome at the top. Scroll or pinch to zoom, drag the background to pan, and drag a promoter to move it.
+* Click a promoter to open its Promoter tab: its genes with expression values, links to SCREEN, GeneCards and Ensembl, and its contacts. Click a contact to walk to it. Backspace steps back, and Esc clears the selection.
 * The right panel turns live physics on and tunes it. Hover an (i) badge for what each parameter does.
 
 ## Help

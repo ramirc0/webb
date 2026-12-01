@@ -1,23 +1,35 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, PathPromptOptions, Pixels,
     Render, SharedString, StyleRefinement, Styled, Subscription, Task, Window, div, px, rgb, rgba,
 };
+use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
 use gpui_component::select::{SelectEvent, SelectState};
 use gpui_component::{ActiveTheme as _, IndexPath, h_flex, v_flex};
 use webb::{Biotype, DataFolder, PromoterGraph, Rgb};
 
 use crate::UI_FONT;
+use crate::graph_view::GraphEvent;
 use crate::graph_view::GraphView;
 use crate::physics_panel::PhysicsPanel;
+use crate::promoter_panel::PromoterPanel;
 use crate::top_bar::TopBar;
 
 type Picker = SelectState<Vec<SharedString>>;
 
 const TOP_BAR_HEIGHT: Pixels = px(44.0);
-const PANEL_WIDTH: Pixels = px(280.0);
+const SIDE_WIDTH: Pixels = px(340.0);
+const TAB_HEIGHT: Pixels = px(38.0);
+
+/// The tabs of the right-hand column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SideTab {
+    Promoter,
+    Physics,
+}
 
 /// The window: dataset pickers, the graph with its legend, and the physics panel.
 pub(crate) struct Viewer {
@@ -32,6 +44,8 @@ pub(crate) struct Viewer {
     graph_view: Entity<GraphView>,
     top_bar: Entity<TopBar>,
     physics_panel: Entity<PhysicsPanel>,
+    promoter_panel: Entity<PromoterPanel>,
+    side_tab: SideTab,
     opening: Option<Task<()>>,
     loading: Option<Task<()>>,
     folder_prompt_pending: bool,
@@ -60,7 +74,14 @@ impl Viewer {
             )
         });
         let physics_panel = cx.new(|cx| PhysicsPanel::new(graph_view.clone(), window, cx));
+        let promoter_panel = cx.new(|cx| PromoterPanel::new(graph_view.clone(), cx));
         let subscriptions = vec![
+            cx.subscribe(&graph_view, |viewer, graph_view, event: &GraphEvent, cx| {
+                if *event == GraphEvent::Selection && graph_view.read(cx).selection().is_some() {
+                    viewer.side_tab = SideTab::Promoter;
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&cell_lines, window, Self::pick_cell_line),
             cx.subscribe_in(&chromosomes, window, Self::pick_chromosome),
             // A picker opened before the window is active gets no parent, and the portal
@@ -84,6 +105,8 @@ impl Viewer {
             graph_view,
             top_bar,
             physics_panel,
+            promoter_panel,
+            side_tab: SideTab::Physics,
             opening: None,
             loading: None,
             folder_prompt_pending: false,
@@ -319,6 +342,64 @@ impl Viewer {
     }
 }
 
+impl Viewer {
+    /// The right-hand column: the Promoter and Physics tabs over the chosen panel.
+    fn side_column(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let tab = |id: &'static str, label: &'static str, tab: SideTab| {
+            let active = self.side_tab == tab;
+            div()
+                .id(id)
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(if active {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .when(active, |tab| tab.border_b_2().border_color(rgb(0xFF5C8A)))
+                .on_click(cx.listener(move |viewer, _, _, cx| {
+                    viewer.side_tab = tab;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        let panel = match self.side_tab {
+            SideTab::Promoter => self
+                .promoter_panel
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
+            SideTab::Physics => self
+                .physics_panel
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
+        };
+        v_flex()
+            .w(SIDE_WIDTH)
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .h(TAB_HEIGHT)
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(tab("promoter-tab", "Promoter", SideTab::Promoter))
+                    .child(tab("physics-tab", "Physics", SideTab::Physics)),
+            )
+            .child(div().flex_1().min_h_0().child(panel))
+    }
+}
+
 impl Render for Viewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -358,11 +439,7 @@ impl Render for Viewer {
                             .children(self.legend())
                             .children(message),
                     )
-                    .child(
-                        self.physics_panel
-                            .clone()
-                            .cached(StyleRefinement::default().w(PANEL_WIDTH).h_full()),
-                    ),
+                    .child(self.side_column(cx)),
             )
     }
 }
@@ -407,6 +484,30 @@ mod tests {
         cx.simulate_path_prompt_response(|_| None);
         cx.run_until_parked();
         assert!(!cx.did_prompt_for_paths());
+    }
+
+    #[gpui::test]
+    fn selecting_a_promoter_opens_its_tab(cx: &mut gpui::TestAppContext) {
+        let (viewer, cx) = open_viewer(Some(PathBuf::from("/nonexistent")), cx);
+        cx.run_until_parked();
+        let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
+                    RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
+                    EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
+        let graph = Arc::new(PromoterGraph::parse(text, &webb::GeneTable::default()).unwrap());
+        let graph_view = viewer.read_with(cx, |viewer, _| viewer.graph_view.clone());
+        assert_eq!(
+            viewer.read_with(cx, |viewer, _| viewer.side_tab),
+            SideTab::Physics
+        );
+        graph_view.update(cx, |view, cx| {
+            view.show(graph, webb::Physics::PROMOTER_DEFAULTS, cx);
+            view.select(Some(1), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            viewer.read_with(cx, |viewer, _| viewer.side_tab),
+            SideTab::Promoter
+        );
     }
 
     #[gpui::test]

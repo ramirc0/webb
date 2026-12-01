@@ -376,7 +376,6 @@ fn info_badge(
 
 impl Render for PhysicsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let live = self.graph_view.read(cx).is_live();
         let solver = self.solver;
         let sliders = PARAMETERS
@@ -422,8 +421,6 @@ impl Render for PhysicsPanel {
             .size_full()
             .p_3()
             .gap_4()
-            .border_l_1()
-            .border_color(theme.border)
             .child(
                 h_flex()
                     .justify_between()

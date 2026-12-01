@@ -5,6 +5,7 @@
 mod camera;
 mod graph_view;
 mod physics_panel;
+mod promoter_panel;
 mod top_bar;
 mod viewer;
 
@@ -17,6 +18,7 @@ use gpui::{
 };
 use gpui_component::{Root, Theme, ThemeMode};
 
+use graph_view::{ClearSelection, GoBack};
 use viewer::Viewer;
 
 /// The family of the bundled UI and label font.
@@ -44,7 +46,11 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             apply_theme(cx);
-            cx.bind_keys([quit_binding(cx)]);
+            cx.bind_keys([
+                quit_binding(cx),
+                KeyBinding::new("escape", ClearSelection, Some("GraphView")),
+                KeyBinding::new("backspace", GoBack, Some("GraphView")),
+            ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

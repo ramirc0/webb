@@ -1,4 +1,4 @@
-use super::{Point, SplitMix64};
+use super::{Point, Solver, SplitMix64};
 
 /// `1 / θ` with θ = 0.5, vis-network's Barnes–Hut opening criterion.
 const INVERSE_THETA: f64 = 2.0;
@@ -52,6 +52,16 @@ impl Cell {
         self.center_of_mass.y = (self.center_of_mass.y * self.mass + point.y) / total;
         self.mass = total;
     }
+}
+
+/// How bodies push each other apart.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Push {
+    /// The gravitational constant. Negative values repel.
+    pub(super) constant: f64,
+    /// `1 − avoidOverlap`.
+    pub(super) overlap: f64,
+    pub(super) solver: Solver,
 }
 
 /// A Barnes–Hut quadtree over unit-mass bodies.
@@ -141,14 +151,15 @@ impl QuadTree {
     /// Sums the repulsion on `body` from every other body, approximating far cells by
     /// their center of mass.
     ///
-    /// `overlap` is `1 − avoidOverlap`. `stack` is scratch space, reused across calls.
+    /// `weight` is the body's `degree + 1`, which only ForceAtlas2Based uses. `stack` is
+    /// scratch space, reused across calls.
     pub(super) fn repulsion(
         &self,
         body: usize,
         positions: &[Point],
         radius: f64,
-        overlap: f64,
-        gravitational_constant: f64,
+        weight: f64,
+        push: Push,
         stack: &mut Vec<usize>,
     ) -> Point {
         let mut force = Point::default();
@@ -184,11 +195,17 @@ impl QuadTree {
                     distance = 0.1;
                     dx = distance;
                 }
-                if overlap < 1.0 && radius > 0.0 {
-                    distance = (0.1 + overlap * radius).max(distance - radius);
+                if push.overlap < 1.0 && radius > 0.0 {
+                    distance = (0.1 + push.overlap * radius).max(distance - radius);
                 }
-                let strength =
-                    gravitational_constant * cell.mass / (distance * distance * distance);
+                let strength = match push.solver {
+                    Solver::BarnesHut => {
+                        push.constant * cell.mass / (distance * distance * distance)
+                    }
+                    Solver::ForceAtlas2Based => {
+                        push.constant * cell.mass * weight / (distance * distance)
+                    }
+                };
                 force.x += dx * strength;
                 force.y += dy * strength;
             }
@@ -200,6 +217,26 @@ impl QuadTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BARNES_HUT: Push = Push {
+        constant: -80000.0,
+        overlap: 1.0,
+        solver: Solver::BarnesHut,
+    };
+
+    #[test]
+    fn force_atlas_repulsion_falls_off_as_one_over_distance() {
+        let mut positions = vec![Point { x: 0.0, y: 0.0 }, Point { x: 10.0, y: 0.0 }];
+        let tree = QuadTree::build(&mut positions, &mut SplitMix64(1));
+        let push = Push {
+            constant: -50.0,
+            overlap: 1.0,
+            solver: Solver::ForceAtlas2Based,
+        };
+        let force = tree.repulsion(0, &positions, 0.0, 3.0, push, &mut Vec::new());
+        // G · M · weight / d² along an unnormalized offset of length d: −50 · 1 · 3 / 10.
+        assert_eq!(force, Point { x: -15.0, y: 0.0 });
+    }
 
     /// The exact repulsion on `body`, and the summed size of every pairwise term.
     fn brute_force(body: usize, positions: &[Point], gravitational_constant: f64) -> (Point, f64) {
@@ -233,7 +270,7 @@ mod tests {
         let mut stack = Vec::new();
         for body in [0, 57, 299] {
             let (exact, scale) = brute_force(body, &positions, -80000.0);
-            let approximate = tree.repulsion(body, &positions, 0.0, 1.0, -80000.0, &mut stack);
+            let approximate = tree.repulsion(body, &positions, 0.0, 1.0, BARNES_HUT, &mut stack);
             let error =
                 ((exact.x - approximate.x).powi(2) + (exact.y - approximate.y).powi(2)).sqrt();
             assert!(
@@ -251,7 +288,7 @@ mod tests {
         assert_ne!(positions[0], positions[1]);
         assert_ne!(positions[1], positions[2]);
         let mut stack = Vec::new();
-        let force = tree.repulsion(0, &positions, 0.0, 1.0, -1.0, &mut stack);
+        let force = tree.repulsion(0, &positions, 0.0, 1.0, BARNES_HUT, &mut stack);
         assert!(force.x.is_finite() && force.y.is_finite());
     }
 
@@ -259,7 +296,7 @@ mod tests {
     fn a_single_body_feels_nothing() {
         let mut positions = vec![Point { x: 5.0, y: -2.0 }];
         let tree = QuadTree::build(&mut positions, &mut SplitMix64(1));
-        let force = tree.repulsion(0, &positions, 0.0, 1.0, -80000.0, &mut Vec::new());
+        let force = tree.repulsion(0, &positions, 0.0, 1.0, BARNES_HUT, &mut Vec::new());
         assert_eq!(force, Point::default());
     }
 }

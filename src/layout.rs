@@ -4,7 +4,7 @@ use crate::PromoterGraph;
 
 mod quadtree;
 
-use quadtree::QuadTree;
+use quadtree::{Push, QuadTree};
 
 const MAX_VELOCITY: f64 = 50.0;
 const MIN_VELOCITY: f64 = 0.75;
@@ -36,7 +36,31 @@ pub struct Point {
     pub y: f64,
 }
 
-/// Parameters of the vis-network Barnes–Hut model.
+/// The vis-network solver that computes repulsion and the pull toward the center.
+///
+/// Both approximate repulsion with the same Barnes–Hut quadtree and use the same springs.
+///
+/// # Examples
+///
+/// ```
+/// use webb::{Physics, Solver};
+///
+/// assert_eq!(Physics::PROMOTER_DEFAULTS.solver, Solver::BarnesHut);
+/// assert_eq!(Physics::FORCE_ATLAS_DEFAULTS.solver, Solver::ForceAtlas2Based);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Solver {
+    /// Repulsion `G · M / d²` and a pull of constant size toward the center. Separate
+    /// groups spread until the pull balances repulsion from all other bodies, which for
+    /// large graphs takes a long time.
+    #[default]
+    BarnesHut,
+    /// Repulsion `G · M · (degree + 1) / d` and a pull that grows with distance and
+    /// degree, so separate groups stay near the center.
+    ForceAtlas2Based,
+}
+
+/// Parameters of a vis-network solver.
 ///
 /// # Examples
 ///
@@ -48,6 +72,8 @@ pub struct Point {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Physics {
+    /// Which solver the other parameters feed.
+    pub solver: Solver,
     /// Repulsion strength. Negative values repel.
     pub gravitational_constant: f64,
     /// Strength of the constant pull toward the origin.
@@ -63,13 +89,25 @@ pub struct Physics {
 }
 
 impl Physics {
-    /// The values of the original promoter graphs.
+    /// The values of the original promoter graphs, which use Barnes–Hut.
     pub const PROMOTER_DEFAULTS: Physics = Physics {
+        solver: Solver::BarnesHut,
         gravitational_constant: -80000.0,
         central_gravity: 0.3,
         spring_length: 200.0,
         spring_constant: 0.01,
         damping: 0.09,
+        avoid_overlap: 0.0,
+    };
+
+    /// vis-network's defaults for ForceAtlas2Based.
+    pub const FORCE_ATLAS_DEFAULTS: Physics = Physics {
+        solver: Solver::ForceAtlas2Based,
+        gravitational_constant: -50.0,
+        central_gravity: 0.01,
+        spring_length: 100.0,
+        spring_constant: 0.08,
+        damping: 0.4,
         avoid_overlap: 0.0,
     };
 }
@@ -108,6 +146,9 @@ pub struct Layout {
     /// `[from, support, to]` for each contact.
     springs: Vec<[usize; 3]>,
     radii: Vec<f64>,
+    /// `degree + 1` per body, the weight ForceAtlas2Based gives it. Support bodies have no
+    /// contacts of their own, so theirs is 1.
+    weights: Vec<f64>,
     positions: Vec<Point>,
     velocities: Vec<Point>,
     forces: Vec<Point>,
@@ -166,12 +207,19 @@ impl Layout {
             .map(|promoter| promoter.radius)
             .collect();
         radii.resize(positions.len(), 0.0);
+        let mut weights: Vec<f64> = graph
+            .promoters
+            .iter()
+            .map(|promoter| promoter.degree as f64 + 1.0)
+            .collect();
+        weights.resize(positions.len(), 1.0);
         let bodies = positions.len();
         Layout {
             physics,
             promoter_count,
             springs,
             radii,
+            weights,
             positions,
             velocities: vec![Point::default(); bodies],
             forces: vec![Point::default(); bodies],
@@ -461,12 +509,18 @@ impl Layout {
 
     fn pull_to_center(&mut self) {
         let strength = self.physics.central_gravity;
-        for (force, position) in self.forces.iter_mut().zip(&self.positions) {
+        let solver = self.physics.solver;
+        let bodies = self
+            .forces
+            .iter_mut()
+            .zip(&self.positions)
+            .zip(&self.weights);
+        for ((force, position), weight) in bodies {
             let distance = (position.x * position.x + position.y * position.y).sqrt();
-            let pull = if distance == 0.0 {
-                0.0
-            } else {
-                strength / distance
+            let pull = match solver {
+                _ if distance == 0.0 => 0.0,
+                Solver::BarnesHut => strength / distance,
+                Solver::ForceAtlas2Based => strength * weight,
             };
             *force = Point {
                 x: -position.x * pull,
@@ -475,23 +529,32 @@ impl Layout {
         }
     }
 
-    /// Adds Barnes–Hut repulsion. Bodies are independent given the tree, so chunks of them
-    /// run on rayon's pool without changing the result.
+    /// Adds repulsion through the quadtree. Bodies are independent given the tree, so chunks
+    /// of them run on rayon's pool without changing the result.
     fn repel(&mut self) {
         let tree = QuadTree::build(&mut self.positions, &mut self.random);
-        let overlap = 1.0 - self.physics.avoid_overlap.clamp(0.0, 1.0);
-        let constant = self.physics.gravitational_constant;
-        let (positions, radii) = (&self.positions, &self.radii);
+        let push = Push {
+            constant: self.physics.gravitational_constant,
+            overlap: 1.0 - self.physics.avoid_overlap.clamp(0.0, 1.0),
+            solver: self.physics.solver,
+        };
+        let (positions, radii, weights) = (&self.positions, &self.radii, &self.weights);
         self.forces
             .par_chunks_mut(BODIES_PER_TASK)
             .enumerate()
             .for_each(|(index, forces)| {
                 let mut stack = Vec::new();
                 for (body, force) in (index * BODIES_PER_TASK..).zip(forces) {
-                    let push =
-                        tree.repulsion(body, positions, radii[body], overlap, constant, &mut stack);
-                    force.x += push.x;
-                    force.y += push.y;
+                    let away = tree.repulsion(
+                        body,
+                        positions,
+                        radii[body],
+                        weights[body],
+                        push,
+                        &mut stack,
+                    );
+                    force.x += away.x;
+                    force.y += away.y;
                 }
             });
     }

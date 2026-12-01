@@ -89,6 +89,34 @@ fn layouts_repeat_exactly_and_finish_promptly() {
     assert_eq!(first.positions(), second.positions());
 }
 
+/// The radius within which nine in ten promoters lie.
+fn spread(layout: &Layout) -> f64 {
+    let mut radii: Vec<f64> = layout.positions().iter().map(|p| p.x.hypot(p.y)).collect();
+    radii.sort_by(f64::total_cmp);
+    radii[radii.len() * 9 / 10]
+}
+
+#[test]
+fn force_atlas_holds_the_largest_graph_together() {
+    let Some(data) = data() else { return };
+    let graph = graph(data, "MCF_10A", "chr1");
+    let mut layout = Layout::new(&graph, Physics::FORCE_ATLAS_DEFAULTS);
+    while !layout.stabilize(50) {}
+    let settled = spread(&layout);
+    layout.restart();
+    for _ in 0..3000 {
+        layout.tick();
+    }
+    let later = spread(&layout);
+    eprintln!(
+        "ForceAtlas2Based on MCF_10A chr1: 90th percentile radius {settled:.0} then {later:.0}"
+    );
+    assert!(
+        later < 1.1 * settled,
+        "kept spreading from {settled:.0} to {later:.0}"
+    );
+}
+
 /// One node of a pyvis graph: id, color as `0xRRGGBB`, integer size, degree and gene ids.
 struct ReferenceNode {
     id: String,

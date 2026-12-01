@@ -37,5 +37,5 @@ pub use biotype::{Biotype, Rgb};
 pub use folder::{Chromosome, DataFolder, Dataset};
 pub use genes::GeneTable;
 pub use graph::{Contact, Gene, Promoter, PromoterGraph};
-pub use layout::{Layout, Physics, Point};
+pub use layout::{Layout, Physics, Point, Solver};
 pub use load_error::LoadError;

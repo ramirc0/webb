@@ -47,6 +47,10 @@ cargo run --release -- path/to/data
 
 Christian Ramirez
 
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details. The bundled fonts keep their own SIL Open Font License.
+
 ## Acknowledgments
 
 * The layout follows vis-network 9.1.2.

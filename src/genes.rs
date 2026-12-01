@@ -7,10 +7,10 @@ use crate::{Biotype, LoadError, tsv};
 /// # Examples
 ///
 /// ```
-/// use hubble::GeneTable;
+/// use webb::GeneTable;
 ///
 /// let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG00000154719.14\tprotein_coding\tMRPL39\n")?;
-/// # Ok::<(), hubble::LoadError>(())
+/// # Ok::<(), webb::LoadError>(())
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct GeneTable {
@@ -35,12 +35,12 @@ impl GeneTable {
     /// # Examples
     ///
     /// ```
-    /// use hubble::GeneTable;
+    /// use webb::GeneTable;
     ///
     /// let text = "chr21\tgene\t1\t9\tENSG00000154719.14\tprotein_coding\tMRPL39\n\
     ///             chr21\texon\t1\t5\tENSG00000154719.14\tprotein_coding\tMRPL39\n";
     /// let genes = GeneTable::parse(text)?;
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn parse(text: &str) -> Result<Self, LoadError> {
         let mut annotations = HashMap::new();

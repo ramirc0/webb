@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use hubble::{DataFolder, Layout, Physics, PromoterGraph, Rgb};
+use webb::{DataFolder, Layout, Physics, PromoterGraph, Rgb};
 
 fn data_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../data")

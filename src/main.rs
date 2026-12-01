@@ -1,4 +1,4 @@
-//! hubble shows promoter–promoter contacts as an interactive graph.
+//! webb shows promoter–promoter contacts as an interactive graph.
 //!
 //! Run it with the data folder as its argument, or without one to pick the folder.
 
@@ -30,9 +30,9 @@ const FONTS: [&[u8]; 3] = [
 ];
 
 actions!(
-    hubble,
+    webb,
     [
-        /// Quits hubble.
+        /// Quits webb.
         Quit
     ]
 );
@@ -57,7 +57,7 @@ fn main() {
                 cx.new(|cx| Root::new(viewer, window, cx))
             });
             if let Err(error) = opened {
-                eprintln!("hubble: could not open a window: {error}");
+                eprintln!("webb: could not open a window: {error}");
                 cx.quit();
             }
             cx.activate(true);
@@ -68,7 +68,7 @@ fn main() {
 fn apply_theme(cx: &mut App) {
     let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("hubble: the bundled fonts did not load: {error}");
+        eprintln!("webb: the bundled fonts did not load: {error}");
     }
     Theme::change(ThemeMode::Dark, None, cx);
     let theme = Theme::global_mut(cx);
@@ -89,10 +89,10 @@ fn window_options(cx: &App) -> WindowOptions {
             cx,
         ))),
         titlebar: Some(TitlebarOptions {
-            title: Some("hubble".into()),
+            title: Some("webb".into()),
             ..TitlebarOptions::default()
         }),
-        app_id: Some("hubble".into()),
+        app_id: Some("webb".into()),
         ..WindowOptions::default()
     }
 }
@@ -118,7 +118,7 @@ mod tests {
     #[gpui::test]
     fn the_window_names_its_app(cx: &mut gpui::TestAppContext) {
         let options = cx.update(|cx| window_options(cx));
-        assert_eq!(options.app_id.as_deref(), Some("hubble"));
+        assert_eq!(options.app_id.as_deref(), Some("webb"));
     }
 
     #[gpui::test]

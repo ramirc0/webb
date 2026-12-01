@@ -32,7 +32,7 @@ const END_COLUMNS: [[&str; 6]; 2] = [
 /// # Examples
 ///
 /// ```
-/// use hubble::{GeneTable, PromoterGraph};
+/// use webb::{GeneTable, PromoterGraph};
 ///
 /// let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n")?;
 /// let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
@@ -41,7 +41,7 @@ const END_COLUMNS: [[&str; 6]; 2] = [
 /// let graph = PromoterGraph::parse(text, &genes)?;
 /// assert_eq!(graph.promoters[0].accession, "EH38E1");
 /// assert_eq!(graph.contacts.len(), 1);
-/// # Ok::<(), hubble::LoadError>(())
+/// # Ok::<(), webb::LoadError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct PromoterGraph {
@@ -56,7 +56,7 @@ pub struct PromoterGraph {
 /// # Examples
 ///
 /// ```
-/// # use hubble::{GeneTable, PromoterGraph};
+/// # use webb::{GeneTable, PromoterGraph};
 /// # let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n")?;
 /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
 /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
@@ -65,7 +65,7 @@ pub struct PromoterGraph {
 /// let promoter = &graph.promoters[0];
 /// assert_eq!(promoter.degree, 1);
 /// assert_eq!(promoter.genes[0].name, "ALPHA");
-/// # Ok::<(), hubble::LoadError>(())
+/// # Ok::<(), webb::LoadError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct Promoter {
@@ -86,7 +86,7 @@ pub struct Promoter {
 /// # Examples
 ///
 /// ```
-/// use hubble::Contact;
+/// use webb::Contact;
 ///
 /// let contact = Contact { a: 0, b: 3 };
 /// assert!(contact.a < contact.b);
@@ -104,7 +104,7 @@ pub struct Contact {
 /// # Examples
 ///
 /// ```
-/// # use hubble::{GeneTable, PromoterGraph};
+/// # use webb::{GeneTable, PromoterGraph};
 /// # let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n")?;
 /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
 /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
@@ -114,7 +114,7 @@ pub struct Contact {
 /// assert_eq!(gene.name, "ENSG02");
 /// assert_eq!(gene.biotype.to_string(), "unknown");
 /// assert_eq!(gene.tpm, None);
-/// # Ok::<(), hubble::LoadError>(())
+/// # Ok::<(), webb::LoadError>(())
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gene {
@@ -145,7 +145,7 @@ impl PromoterGraph {
     /// # Examples
     ///
     /// ```
-    /// use hubble::{GeneTable, PromoterGraph};
+    /// use webb::{GeneTable, PromoterGraph};
     ///
     /// let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n")?;
     /// let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
@@ -155,7 +155,7 @@ impl PromoterGraph {
     /// let graph = PromoterGraph::parse(text, &genes)?;
     /// assert_eq!(graph.promoters.len(), 2);
     /// assert_eq!(graph.contacts.len(), 1);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn parse(text: &str, genes: &GeneTable) -> Result<Self, LoadError> {
         let mut records = tsv::records(text);
@@ -229,7 +229,7 @@ impl PromoterGraph {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n\
     /// #                               chr21\tgene\t1\t9\tENSG02.1\tlncRNA\tBETA\n")?;
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
@@ -238,7 +238,7 @@ impl PromoterGraph {
     /// # let graph = PromoterGraph::parse(text, &genes)?;
     /// let names: Vec<String> = graph.legend().iter().map(ToString::to_string).collect();
     /// assert_eq!(names, ["protein_coding", "lncRNA"]);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn legend(&self) -> Vec<Biotype> {
         let types: BTreeSet<&Biotype> = self
@@ -259,7 +259,7 @@ impl PromoterGraph {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n\
     /// #                               chr21\tgene\t1\t9\tENSG02.1\tlncRNA\tBETA\n")?;
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
@@ -267,12 +267,12 @@ impl PromoterGraph {
     /// #             EH38E1\tEH38E2\tENSG02\tENSG01\t0\t1\tBETA\t0\t1\tALPHA\t1\t1\n\
     /// #             EH38E2\tEH38E3\tENSG01\tENSG01\t0\t1\tALPHA\t0\t1\tALPHA\t1\t1\n";
     /// # let graph = PromoterGraph::parse(text, &genes)?;
-    /// use hubble::Rgb;
+    /// use webb::Rgb;
     ///
     /// let [mixed, white] = [graph.contacts[0], graph.contacts[1]];
     /// assert_eq!(graph.contact_color(&mixed), Rgb::FALLBACK);
     /// assert_eq!(graph.contact_color(&white), Rgb(0xFFFFFF));
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn contact_color(&self, contact: &Contact) -> Rgb {
         let a = self.promoters[contact.a].types.first();
@@ -315,17 +315,17 @@ impl Promoter {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let genes = GeneTable::parse("chr21\tgene\t1\t9\tENSG01.1\tprotein_coding\tALPHA\n\
     /// #                               chr21\tgene\t1\t9\tENSG02.1\tlncRNA\tBETA\n")?;
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\tENSG02\tENSG01\t0\t1\tBETA\t0\t1\tALPHA\t1\t1\n";
     /// # let graph = PromoterGraph::parse(text, &genes)?;
-    /// use hubble::Rgb;
+    /// use webb::Rgb;
     ///
     /// assert_eq!(graph.promoters[0].color(), Rgb(0xFFD700));
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn color(&self) -> Rgb {
         self.types.first().map_or(Rgb::FALLBACK, Biotype::color)

@@ -1,5 +1,5 @@
 [package]
-name = "hubble"
+name = "webb"
 description = "Promoter interaction graph viewer"
 version = "0.1.0"
 edition = "2024"
@@ -25,10 +25,10 @@ missing_panics_doc = "warn"
 mod_module_files = "warn"
 
 # Unoptimized layout physics is too slow for an interactive debug build.
-[profile.dev.package.hubble]
+[profile.dev.package.webb]
 opt-level = 3
 
 # Unoptimized gpui spends about 75 ms per frame on the largest graph, 7 ms optimized.
-# Dependencies build once, so debug rebuilds of hubble stay fast.
+# Dependencies build once, so debug rebuilds of webb stay fast.
 [profile.dev.package."*"]
 opt-level = 2

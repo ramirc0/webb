@@ -12,7 +12,7 @@ use gpui::{
     Window, canvas, div, font, point, px, quad, rgb, size, transparent_black,
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use hubble::{Layout, Physics, Point as WorldPoint, Promoter, PromoterGraph, Rgb};
+use webb::{Layout, Physics, Point as WorldPoint, Promoter, PromoterGraph, Rgb};
 
 use crate::UI_FONT;
 use crate::camera::Camera;
@@ -860,7 +860,7 @@ fn segment_distance(point: WorldPoint, start: WorldPoint, end: WorldPoint) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hubble::GeneTable;
+    use webb::GeneTable;
 
     #[test]
     fn contacts_off_screen_are_skipped() {

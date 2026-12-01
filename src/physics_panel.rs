@@ -7,7 +7,7 @@ use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
-use hubble::Physics;
+use webb::Physics;
 
 use crate::graph_view::{GraphEvent, GraphView};
 

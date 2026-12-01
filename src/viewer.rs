@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::select::{SelectEvent, SelectState};
 use gpui_component::{ActiveTheme as _, IndexPath, h_flex, v_flex};
-use hubble::{Biotype, DataFolder, PromoterGraph, Rgb};
+use webb::{Biotype, DataFolder, PromoterGraph, Rgb};
 
 use crate::UI_FONT;
 use crate::graph_view::GraphView;
@@ -64,7 +64,7 @@ impl Viewer {
             cx.subscribe_in(&cell_lines, window, Self::pick_cell_line),
             cx.subscribe_in(&chromosomes, window, Self::pick_chromosome),
             // A picker opened before the window is active gets no parent, and the portal
-            // shows it away from hubble. So the startup prompt waits for activation.
+            // shows it away from webb. So the startup prompt waits for activation.
             cx.observe_window_activation(window, |viewer, window, cx| {
                 if viewer.folder_prompt_pending && window.is_window_active() {
                     viewer.folder_prompt_pending = false;

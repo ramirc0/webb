@@ -1,5 +1,5 @@
 use gpui::{Bounds, Pixels, Point, point, px};
-use hubble::Point as WorldPoint;
+use webb::Point as WorldPoint;
 
 const MIN_ZOOM: f64 = 0.01;
 const MAX_ZOOM: f64 = 10.0;

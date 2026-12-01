@@ -23,7 +23,7 @@ const BODIES_PER_TASK: usize = 256;
 /// # Examples
 ///
 /// ```
-/// use hubble::Point;
+/// use webb::Point;
 ///
 /// let origin = Point::default();
 /// assert_eq!(origin, Point { x: 0.0, y: 0.0 });
@@ -41,7 +41,7 @@ pub struct Point {
 /// # Examples
 ///
 /// ```
-/// use hubble::Physics;
+/// use webb::Physics;
 ///
 /// let looser = Physics { spring_length: 300.0, ..Physics::PROMOTER_DEFAULTS };
 /// assert_eq!(looser.gravitational_constant, -80000.0);
@@ -89,17 +89,17 @@ impl Default for Physics {
 /// # Examples
 ///
 /// ```
-/// # use hubble::{GeneTable, PromoterGraph};
+/// # use webb::{GeneTable, PromoterGraph};
 /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
 /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
 /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
 /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-/// use hubble::{Layout, Physics};
+/// use webb::{Layout, Physics};
 ///
 /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
 /// while !layout.stabilize(50) {}
 /// assert_eq!(layout.positions().len(), 2);
-/// # Ok::<(), hubble::LoadError>(())
+/// # Ok::<(), webb::LoadError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -126,17 +126,17 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// let p = layout.positions()[0];
     /// assert!(((p.x * p.x + p.y * p.y).sqrt() - 52.0).abs() < 1e-9);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn new(graph: &PromoterGraph, physics: Physics) -> Self {
         let promoter_count = graph.promoters.len();
@@ -192,12 +192,12 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// let mut batches = 0;
@@ -205,7 +205,7 @@ impl Layout {
     ///     batches += 1;
     /// }
     /// assert!(batches <= 20);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn stabilize(&mut self, ticks: usize) -> bool {
         let mut count = 0;
@@ -222,18 +222,18 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// assert_eq!(layout.progress(), 0.0);
     /// while !layout.stabilize(50) {}
     /// assert_eq!(layout.progress(), 1.0);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn progress(&self) -> f64 {
         if self.stable {
@@ -248,18 +248,18 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// while !layout.is_stable() {
     ///     layout.tick();
     /// }
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn tick(&mut self) {
         if !self.stable {
@@ -273,16 +273,16 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// assert!(!layout.is_stable());
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn is_stable(&self) -> bool {
         self.stable
@@ -293,16 +293,16 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// assert_eq!(layout.positions().len(), graph.promoters.len());
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn positions(&self) -> &[Point] {
         &self.positions[..self.promoter_count]
@@ -317,19 +317,19 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics, Point};
+    /// use webb::{Layout, Physics, Point};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// let target = Point { x: 300.0, y: -40.0 };
     /// layout.drag(0, target);
     /// layout.tick();
     /// assert_eq!(layout.positions()[0], target);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn drag(&mut self, promoter: usize, to: Point) {
         assert!(
@@ -347,12 +347,12 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics, Point};
+    /// use webb::{Layout, Physics, Point};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// let target = Point { x: 300.0, y: -40.0 };
@@ -360,7 +360,7 @@ impl Layout {
     /// layout.release();
     /// layout.tick();
     /// assert_ne!(layout.positions()[0], target);
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn release(&mut self) {
         self.pinned = None;
@@ -372,18 +372,18 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// while !layout.stabilize(50) {}
     /// layout.set_physics(Physics { spring_length: 400.0, ..Physics::PROMOTER_DEFAULTS });
     /// assert!(!layout.is_stable());
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn set_physics(&mut self, physics: Physics) {
         self.physics = physics;
@@ -395,18 +395,18 @@ impl Layout {
     /// # Examples
     ///
     /// ```
-    /// # use hubble::{GeneTable, PromoterGraph};
+    /// # use webb::{GeneTable, PromoterGraph};
     /// # let text = "P1\tP2\tgene_P1\tgene_P2\tRPKM_antisense_P1\tRPKM_sense_P1\tgene_name_P1\t\
     /// #             RPKM_antisense_P2\tRPKM_sense_P2\tgene_name_P2\tTPM_P1\tTPM_P2\n\
     /// #             EH38E1\tEH38E2\t\t\t\t\t\t\t\t\t\t\n";
     /// # let graph = PromoterGraph::parse(text, &GeneTable::default())?;
-    /// use hubble::{Layout, Physics};
+    /// use webb::{Layout, Physics};
     ///
     /// let mut layout = Layout::new(&graph, Physics::PROMOTER_DEFAULTS);
     /// while !layout.stabilize(50) {}
     /// layout.restart();
     /// assert!(!layout.is_stable());
-    /// # Ok::<(), hubble::LoadError>(())
+    /// # Ok::<(), webb::LoadError>(())
     /// ```
     pub fn restart(&mut self) {
         self.stable = self.positions.is_empty();

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 /// # Examples
 ///
 /// ```
-/// use hubble::GeneTable;
+/// use webb::GeneTable;
 ///
 /// let error = GeneTable::parse("chr1\tgene\n").unwrap_err();
 /// assert_eq!(error.to_string(), "line 1: expected 7 fields, found 2");

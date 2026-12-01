@@ -3,6 +3,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonGroup};
+use gpui_component::input::{InputEvent, InputState, NumberInput, NumberInputEvent, StepAction};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
@@ -169,20 +170,25 @@ const PARAMETERS: [Parameter; 6] = [
     },
 ];
 
-/// The solver toggle, the physics switch and one slider per parameter. Each solver keeps
-/// its own values and sliders. The panel renders as its own view, so the graph's frames do
-/// not rebuild it.
+/// The solver toggle, the physics switch, and a slider and a number field per parameter.
+/// Each solver keeps its own values and controls. The panel renders as its own view, so the
+/// graph's frames do not rebuild it.
 pub(crate) struct PhysicsPanel {
     /// Index into [`SOLVERS`].
     solver: usize,
     physics: [Physics; 2],
     sliders: [Vec<Entity<SliderState>>; 2],
+    fields: [Vec<Entity<InputState>>; 2],
     graph_view: Entity<GraphView>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl PhysicsPanel {
-    pub(crate) fn new(graph_view: Entity<GraphView>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        graph_view: Entity<GraphView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let physics = SOLVERS.map(|(_, _, defaults)| defaults);
         let sliders = [0, 1].map(|solver| {
             PARAMETERS
@@ -200,19 +206,54 @@ impl PhysicsPanel {
                 })
                 .collect::<Vec<_>>()
         });
+        let fields = [0, 1].map(|solver| {
+            PARAMETERS
+                .iter()
+                .map(|parameter| {
+                    let text = parameter.format(solver, &physics[solver]);
+                    cx.new(|cx| InputState::new(window, cx).default_value(text))
+                })
+                .collect::<Vec<_>>()
+        });
         let mut subscriptions = vec![cx.subscribe(&graph_view, |_, _, event: &GraphEvent, cx| {
             if *event == GraphEvent::Live {
                 cx.notify();
             }
         })];
-        for (solver, solver_sliders) in sliders.iter().enumerate() {
-            for (index, slider) in solver_sliders.iter().enumerate() {
-                subscriptions.push(cx.subscribe(
-                    slider,
-                    move |panel, _, event: &SliderEvent, cx| {
+        for solver in 0..SOLVERS.len() {
+            for index in 0..PARAMETERS.len() {
+                subscriptions.push(cx.subscribe_in(
+                    &sliders[solver][index],
+                    window,
+                    move |panel, _, event: &SliderEvent, window, cx| {
                         if let SliderEvent::Change(value) = event {
-                            panel.adjust(solver, index, value.start(), cx);
+                            let step = f64::from(PARAMETERS[index].ranges[solver].step);
+                            let snapped = (f64::from(value.start()) / step).round() * step;
+                            panel.set(solver, index, snapped, window, cx);
                         }
+                    },
+                ));
+                subscriptions.push(cx.subscribe_in(
+                    &fields[solver][index],
+                    window,
+                    move |panel, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                            panel.commit_field(solver, index, window, cx);
+                        }
+                    },
+                ));
+                subscriptions.push(cx.subscribe_in(
+                    &fields[solver][index],
+                    window,
+                    move |panel, _, event: &NumberInputEvent, window, cx| {
+                        let NumberInputEvent::Step(action) = event;
+                        let step = f64::from(PARAMETERS[index].ranges[solver].step);
+                        let current = (PARAMETERS[index].value)(&panel.physics[solver]);
+                        let next = match action {
+                            StepAction::Increment => current + step,
+                            StepAction::Decrement => current - step,
+                        };
+                        panel.set(solver, index, next, window, cx);
                     },
                 ));
             }
@@ -221,6 +262,7 @@ impl PhysicsPanel {
             solver: 0,
             physics,
             sliders,
+            fields,
             graph_view,
             _subscriptions: subscriptions,
         }
@@ -238,25 +280,59 @@ impl PhysicsPanel {
         self.apply(cx);
     }
 
-    fn adjust(&mut self, solver: usize, index: usize, value: f32, cx: &mut Context<Self>) {
+    /// Reads a typed value. A number applies, clamped to the slider's range. Anything else
+    /// puts the current value back in the field.
+    fn commit_field(
+        &mut self,
+        solver: usize,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.fields[solver][index].read(cx).value();
+        match text.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() => self.set(solver, index, value, window, cx),
+            _ => self.show(solver, index, window, cx),
+        }
+    }
+
+    /// Sets one parameter of one solver, clamped to its slider's range, and updates both
+    /// of its controls.
+    fn set(
+        &mut self,
+        solver: usize,
+        index: usize,
+        value: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let parameter = &PARAMETERS[index];
-        let step = f64::from(parameter.ranges[solver].step);
-        (parameter.set)(
-            &mut self.physics[solver],
-            (f64::from(value) / step).round() * step,
-        );
+        let range = &parameter.ranges[solver];
+        let value = value.clamp(f64::from(range.minimum), f64::from(range.maximum));
+        (parameter.set)(&mut self.physics[solver], value);
+        self.show(solver, index, window, cx);
         if solver == self.solver {
             self.apply(cx);
         }
+    }
+
+    /// Moves a parameter's slider and field to its current value.
+    fn show(&mut self, solver: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let parameter = &PARAMETERS[index];
+        let value = (parameter.value)(&self.physics[solver]);
+        let text = parameter.format(solver, &self.physics[solver]);
+        self.sliders[solver][index]
+            .update(cx, |slider, cx| slider.set_value(value as f32, window, cx));
+        self.fields[solver][index].update(cx, |field, cx| field.set_value(text, window, cx));
+        cx.notify();
     }
 
     /// Restores the current solver's starting values.
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let solver = self.solver;
         self.physics[solver] = SOLVERS[solver].2;
-        for (slider, parameter) in self.sliders[solver].iter().zip(&PARAMETERS) {
-            let value = (parameter.value)(&self.physics[solver]) as f32;
-            slider.update(cx, |slider, cx| slider.set_value(value, window, cx));
+        for index in 0..PARAMETERS.len() {
+            self.show(solver, index, window, cx);
         }
         self.apply(cx);
     }
@@ -266,6 +342,13 @@ impl PhysicsPanel {
         self.graph_view
             .update(cx, |view, cx| view.set_physics(physics, cx));
         cx.notify();
+    }
+}
+
+impl Parameter {
+    /// The parameter's value under `solver`, rounded to that solver's slider step.
+    fn format(&self, solver: usize, physics: &Physics) -> String {
+        format!("{:.*}", self.ranges[solver].decimals, (self.value)(physics))
     }
 }
 
@@ -296,7 +379,6 @@ impl Render for PhysicsPanel {
         let theme = cx.theme();
         let live = self.graph_view.read(cx).is_live();
         let solver = self.solver;
-        let physics = self.physics();
         let sliders = PARAMETERS
             .iter()
             .zip(&self.sliders[solver])
@@ -313,11 +395,13 @@ impl Render for PhysicsPanel {
                                 parameter.description,
                                 cx,
                             )))
-                            .child(div().text_color(theme.muted_foreground).child(format!(
-                                "{:.*}",
-                                parameter.ranges[solver].decimals,
-                                (parameter.value)(&physics)
-                            ))),
+                            .child(
+                                div().w(px(84.0)).child(
+                                    NumberInput::new(&self.fields[solver][index])
+                                        .small()
+                                        .stepper(false),
+                                ),
+                            ),
                     )
                     .child(Slider::new(slider))
             })
@@ -378,15 +462,44 @@ mod tests {
 
     #[gpui::test]
     fn each_solver_keeps_its_own_values(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
         let graph_view = cx.new(GraphView::new);
-        let panel = cx.new(|cx| PhysicsPanel::new(graph_view, cx));
-        panel.update(cx, |panel, cx| {
-            panel.adjust(0, 2, 350.0, cx);
+        let (panel, cx) =
+            cx.add_window_view(|window, cx| PhysicsPanel::new(graph_view, window, cx));
+        panel.update_in(cx, |panel, window, cx| {
+            panel.set(0, 2, 350.0, window, cx);
             panel.choose_solver(1, cx);
             assert_eq!(panel.physics(), Physics::FORCE_ATLAS_DEFAULTS);
             panel.choose_solver(0, cx);
             assert_eq!(panel.physics().solver, Solver::BarnesHut);
             assert_eq!(panel.physics().spring_length, 350.0);
+        });
+    }
+
+    #[gpui::test]
+    fn typed_values_apply_and_clamp(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let graph_view = cx.new(GraphView::new);
+        let (panel, cx) =
+            cx.add_window_view(|window, cx| PhysicsPanel::new(graph_view, window, cx));
+        panel.update_in(cx, |panel, window, cx| {
+            let typed = |panel: &mut PhysicsPanel,
+                         index: usize,
+                         text: &str,
+                         window: &mut Window,
+                         cx: &mut Context<PhysicsPanel>| {
+                panel.fields[0][index]
+                    .update(cx, |field, cx| field.set_value(text.to_owned(), window, cx));
+                panel.commit_field(0, index, window, cx);
+            };
+            typed(panel, 1, "0.4625", window, cx);
+            assert_eq!(panel.physics().central_gravity, 0.4625);
+            assert_eq!(panel.sliders[0][1].read(cx).value().start(), 0.4625);
+            typed(panel, 4, "7", window, cx);
+            assert_eq!(panel.physics().damping, 1.0);
+            assert_eq!(panel.fields[0][4].read(cx).value().as_ref(), "1.00");
+            typed(panel, 2, "abc", window, cx);
+            assert_eq!(panel.fields[0][2].read(cx).value().as_ref(), "200");
         });
     }
 }

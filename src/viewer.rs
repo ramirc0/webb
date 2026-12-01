@@ -59,7 +59,7 @@ impl Viewer {
                 cx,
             )
         });
-        let physics_panel = cx.new(|cx| PhysicsPanel::new(graph_view.clone(), cx));
+        let physics_panel = cx.new(|cx| PhysicsPanel::new(graph_view.clone(), window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&cell_lines, window, Self::pick_cell_line),
             cx.subscribe_in(&chromosomes, window, Self::pick_chromosome),
